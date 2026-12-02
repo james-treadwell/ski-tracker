@@ -1,0 +1,1230 @@
+{
+  "id": "1c592ffb-6bb4-4e30-b11a-34ca547b85a4",
+  "prevId": "00000000-0000-0000-0000-000000000000",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.avalanche_danger": {
+      "name": "avalanche_danger",
+      "schema": "",
+      "columns": {
+        "avy_center_id": {
+          "name": "avy_center_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "zone": {
+          "name": "zone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "level": {
+          "name": "level",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "avalanche_danger_avy_center_id_zone_date_pk": {
+          "name": "avalanche_danger_avy_center_id_zone_date_pk",
+          "columns": [
+            "avy_center_id",
+            "zone",
+            "date"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.blended_forecast": {
+      "name": "blended_forecast",
+      "schema": "",
+      "columns": {
+        "point_id": {
+          "name": "point_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period": {
+          "name": "period",
+          "type": "blend_period",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "valid_start": {
+          "name": "valid_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "valid_end": {
+          "name": "valid_end",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "snow_p10_cm": {
+          "name": "snow_p10_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snow_p50_cm": {
+          "name": "snow_p50_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snow_p90_cm": {
+          "name": "snow_p90_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "swe_p50_mm": {
+          "name": "swe_p50_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snow_level_m": {
+          "name": "snow_level_m",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "confidence": {
+          "name": "confidence",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "computed_at": {
+          "name": "computed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "blended_forecast_point_id_forecast_points_id_fk": {
+          "name": "blended_forecast_point_id_forecast_points_id_fk",
+          "tableFrom": "blended_forecast",
+          "tableTo": "forecast_points",
+          "columnsFrom": [
+            "point_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "blended_forecast_point_id_period_valid_start_pk": {
+          "name": "blended_forecast_point_id_period_valid_start_pk",
+          "columns": [
+            "point_id",
+            "period",
+            "valid_start"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ensemble_6h": {
+      "name": "ensemble_6h",
+      "schema": "",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "point_id": {
+          "name": "point_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "valid_start": {
+          "name": "valid_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "swe_p10": {
+          "name": "swe_p10",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "swe_p50": {
+          "name": "swe_p50",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "swe_p90": {
+          "name": "swe_p90",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "members": {
+          "name": "members",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ensemble_6h_run_id_ingest_runs_id_fk": {
+          "name": "ensemble_6h_run_id_ingest_runs_id_fk",
+          "tableFrom": "ensemble_6h",
+          "tableTo": "ingest_runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ensemble_6h_point_id_forecast_points_id_fk": {
+          "name": "ensemble_6h_point_id_forecast_points_id_fk",
+          "tableFrom": "ensemble_6h",
+          "tableTo": "forecast_points",
+          "columnsFrom": [
+            "point_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "ensemble_6h_run_id_point_id_model_valid_start_pk": {
+          "name": "ensemble_6h_run_id_point_id_model_valid_start_pk",
+          "columns": [
+            "run_id",
+            "point_id",
+            "model",
+            "valid_start"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.forecast_daily_by_model": {
+      "name": "forecast_daily_by_model",
+      "schema": "",
+      "columns": {
+        "point_id": {
+          "name": "point_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "init_date": {
+          "name": "init_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "valid_date": {
+          "name": "valid_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_days": {
+          "name": "lead_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "swe_mm": {
+          "name": "swe_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snow_cm": {
+          "name": "snow_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "forecast_daily_by_model_valid_idx": {
+          "name": "forecast_daily_by_model_valid_idx",
+          "columns": [
+            {
+              "expression": "valid_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "forecast_daily_by_model_point_id_forecast_points_id_fk": {
+          "name": "forecast_daily_by_model_point_id_forecast_points_id_fk",
+          "tableFrom": "forecast_daily_by_model",
+          "tableTo": "forecast_points",
+          "columnsFrom": [
+            "point_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "forecast_daily_by_model_point_id_model_init_date_valid_date_pk": {
+          "name": "forecast_daily_by_model_point_id_model_init_date_valid_date_pk",
+          "columns": [
+            "point_id",
+            "model",
+            "init_date",
+            "valid_date"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.forecast_hourly": {
+      "name": "forecast_hourly",
+      "schema": "",
+      "columns": {
+        "run_id": {
+          "name": "run_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "point_id": {
+          "name": "point_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "valid_time": {
+          "name": "valid_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "qpf_mm": {
+          "name": "qpf_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snowfall_cm_raw": {
+          "name": "snowfall_cm_raw",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "temp_c": {
+          "name": "temp_c",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "t850_c": {
+          "name": "t850_c",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "t700_c": {
+          "name": "t700_c",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "freezing_level_m": {
+          "name": "freezing_level_m",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snow_level_m": {
+          "name": "snow_level_m",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wind_kph": {
+          "name": "wind_kph",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "forecast_hourly_valid_time_idx": {
+          "name": "forecast_hourly_valid_time_idx",
+          "columns": [
+            {
+              "expression": "valid_time",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "forecast_hourly_run_id_ingest_runs_id_fk": {
+          "name": "forecast_hourly_run_id_ingest_runs_id_fk",
+          "tableFrom": "forecast_hourly",
+          "tableTo": "ingest_runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "forecast_hourly_point_id_forecast_points_id_fk": {
+          "name": "forecast_hourly_point_id_forecast_points_id_fk",
+          "tableFrom": "forecast_hourly",
+          "tableTo": "forecast_points",
+          "columnsFrom": [
+            "point_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "forecast_hourly_run_id_point_id_valid_time_pk": {
+          "name": "forecast_hourly_run_id_point_id_valid_time_pk",
+          "columns": [
+            "run_id",
+            "point_id",
+            "valid_time"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.forecast_points": {
+      "name": "forecast_points",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "resort_id": {
+          "name": "resort_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "band": {
+          "name": "band",
+          "type": "elevation_band",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lat": {
+          "name": "lat",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lon": {
+          "name": "lon",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "elev_m": {
+          "name": "elev_m",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "forecast_points_resort_band_uq": {
+          "name": "forecast_points_resort_band_uq",
+          "columns": [
+            {
+              "expression": "resort_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "band",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "forecast_points_resort_id_resorts_id_fk": {
+          "name": "forecast_points_resort_id_resorts_id_fk",
+          "tableFrom": "forecast_points",
+          "tableTo": "resorts",
+          "columnsFrom": [
+            "resort_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ingest_runs": {
+      "name": "ingest_runs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "init_time": {
+          "name": "init_time",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'running'"
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "calls_used": {
+          "name": "calls_used",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "ingest_runs_source_started_idx": {
+          "name": "ingest_runs_source_started_idx",
+          "columns": [
+            {
+              "expression": "source",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.model_skill": {
+      "name": "model_skill",
+      "schema": "",
+      "columns": {
+        "resort_id": {
+          "name": "resort_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_bucket": {
+          "name": "lead_bucket",
+          "type": "lead_bucket",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mae_mm": {
+          "name": "mae_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bias_mm": {
+          "name": "bias_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "n": {
+          "name": "n",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_end": {
+          "name": "window_end",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "model_skill_resort_id_resorts_id_fk": {
+          "name": "model_skill_resort_id_resorts_id_fk",
+          "tableFrom": "model_skill",
+          "tableTo": "resorts",
+          "columnsFrom": [
+            "resort_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "model_skill_resort_id_model_lead_bucket_window_end_pk": {
+          "name": "model_skill_resort_id_model_lead_bucket_window_end_pk",
+          "columns": [
+            "resort_id",
+            "model",
+            "lead_bucket",
+            "window_end"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.nws_discussions": {
+      "name": "nws_discussions",
+      "schema": "",
+      "columns": {
+        "product_id": {
+          "name": "product_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "office": {
+          "name": "office",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "issued_at": {
+          "name": "issued_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "nws_discussions_office_issued_idx": {
+          "name": "nws_discussions_office_issued_idx",
+          "columns": [
+            {
+              "expression": "office",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "issued_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.observations": {
+      "name": "observations",
+      "schema": "",
+      "columns": {
+        "triplet": {
+          "name": "triplet",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "swe_mm": {
+          "name": "swe_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "depth_cm": {
+          "name": "depth_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "precip_mm": {
+          "name": "precip_mm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tmin_c": {
+          "name": "tmin_c",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tmax_c": {
+          "name": "tmax_c",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "observations_triplet_snotel_stations_triplet_fk": {
+          "name": "observations_triplet_snotel_stations_triplet_fk",
+          "tableFrom": "observations",
+          "tableTo": "snotel_stations",
+          "columnsFrom": [
+            "triplet"
+          ],
+          "columnsTo": [
+            "triplet"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "observations_triplet_date_pk": {
+          "name": "observations_triplet_date_pk",
+          "columns": [
+            "triplet",
+            "date"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.resort_reports": {
+      "name": "resort_reports",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "resort_id": {
+          "name": "resort_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reported_at": {
+          "name": "reported_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "new_24h_cm": {
+          "name": "new_24h_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "new_48h_cm": {
+          "name": "new_48h_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "base_depth_cm": {
+          "name": "base_depth_cm",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "resort_reports_resort_reported_idx": {
+          "name": "resort_reports_resort_reported_idx",
+          "columns": [
+            {
+              "expression": "resort_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "reported_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "resort_reports_resort_id_resorts_id_fk": {
+          "name": "resort_reports_resort_id_resorts_id_fk",
+          "tableFrom": "resort_reports",
+          "tableTo": "resorts",
+          "columnsFrom": [
+            "resort_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.resort_stations": {
+      "name": "resort_stations",
+      "schema": "",
+      "columns": {
+        "resort_id": {
+          "name": "resort_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "triplet": {
+          "name": "triplet",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "distance_km": {
+          "name": "distance_km",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "elev_diff_m": {
+          "name": "elev_diff_m",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "weight": {
+          "name": "weight",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "resort_stations_resort_id_resorts_id_fk": {
+          "name": "resort_stations_resort_id_resorts_id_fk",
+          "tableFrom": "resort_stations",
+          "tableTo": "resorts",
+          "columnsFrom": [
+            "resort_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "resort_stations_triplet_snotel_stations_triplet_fk": {
+          "name": "resort_stations_triplet_snotel_stations_triplet_fk",
+          "tableFrom": "resort_stations",
+          "tableTo": "snotel_stations",
+          "columnsFrom": [
+            "triplet"
+          ],
+          "columnsTo": [
+            "triplet"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "resort_stations_resort_id_triplet_pk": {
+          "name": "resort_stations_resort_id_triplet_pk",
+          "columns": [
+            "resort_id",
+            "triplet"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.resorts": {
+      "name": "resorts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lat": {
+          "name": "lat",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lon": {
+          "name": "lon",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "base_elev_m": {
+          "name": "base_elev_m",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summit_elev_m": {
+          "name": "summit_elev_m",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "region": {
+          "name": "region",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nws_office": {
+          "name": "nws_office",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "nws_grid_x": {
+          "name": "nws_grid_x",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "nws_grid_y": {
+          "name": "nws_grid_y",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "avy_center_id": {
+          "name": "avy_center_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "resorts_slug_unique": {
+          "name": "resorts_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slug"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.snotel_stations": {
+      "name": "snotel_stations",
+      "schema": "",
+      "columns": {
+        "triplet": {
+          "name": "triplet",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lat": {
+          "name": "lat",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lon": {
+          "name": "lon",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "elev_m": {
+          "name": "elev_m",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.blend_period": {
+      "name": "blend_period",
+      "schema": "public",
+      "values": [
+        "24h",
+        "48h",
+        "72h",
+        "5d",
+        "10d",
+        "hourly"
+      ]
+    },
+    "public.elevation_band": {
+      "name": "elevation_band",
+      "schema": "public",
+      "values": [
+        "base",
+        "mid",
+        "summit"
+      ]
+    },
+    "public.lead_bucket": {
+      "name": "lead_bucket",
+      "schema": "public",
+      "values": [
+        "d1",
+        "d2-3",
+        "d4-7",
+        "d8-10"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
