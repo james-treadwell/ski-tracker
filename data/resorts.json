@@ -1,0 +1,202 @@
+[
+  {
+    "id": "vail",
+    "name": "Vail",
+    "state": "CO",
+    "latitude": 39.6403,
+    "longitude": -106.3742,
+    "base_elevation_m": 2475,
+    "mid_elevation_m": 3001,
+    "summit_elevation_m": 3527
+  },
+  {
+    "id": "breckenridge",
+    "name": "Breckenridge",
+    "state": "CO",
+    "latitude": 39.4808,
+    "longitude": -106.0669,
+    "base_elevation_m": 2926,
+    "mid_elevation_m": 3444,
+    "summit_elevation_m": 3962
+  },
+  {
+    "id": "keystone",
+    "name": "Keystone",
+    "state": "CO",
+    "latitude": 39.606,
+    "longitude": -105.9437,
+    "base_elevation_m": 2829,
+    "mid_elevation_m": 3306,
+    "summit_elevation_m": 3782
+  },
+  {
+    "id": "copper-mountain",
+    "name": "Copper Mountain",
+    "state": "CO",
+    "latitude": 39.5017,
+    "longitude": -106.1517,
+    "base_elevation_m": 2960,
+    "mid_elevation_m": 3376,
+    "summit_elevation_m": 3792
+  },
+  {
+    "id": "winter-park",
+    "name": "Winter Park",
+    "state": "CO",
+    "latitude": 39.8869,
+    "longitude": -105.7625,
+    "base_elevation_m": 2743,
+    "mid_elevation_m": 3210,
+    "summit_elevation_m": 3676
+  },
+  {
+    "id": "steamboat",
+    "name": "Steamboat",
+    "state": "CO",
+    "latitude": 40.4572,
+    "longitude": -106.8045,
+    "base_elevation_m": 2103,
+    "mid_elevation_m": 2662,
+    "summit_elevation_m": 3221
+  },
+  {
+    "id": "beaver-creek",
+    "name": "Beaver Creek",
+    "state": "CO",
+    "latitude": 39.6042,
+    "longitude": -106.5167,
+    "base_elevation_m": 2469,
+    "mid_elevation_m": 2978,
+    "summit_elevation_m": 3487
+  },
+  {
+    "id": "snowmass",
+    "name": "Snowmass",
+    "state": "CO",
+    "latitude": 39.2084,
+    "longitude": -106.949,
+    "base_elevation_m": 2470,
+    "mid_elevation_m": 3142,
+    "summit_elevation_m": 3813
+  },
+  {
+    "id": "aspen-mountain",
+    "name": "Aspen Mountain",
+    "state": "CO",
+    "latitude": 39.1866,
+    "longitude": -106.8183,
+    "base_elevation_m": 2422,
+    "mid_elevation_m": 2920,
+    "summit_elevation_m": 3417
+  },
+  {
+    "id": "aspen-highlands",
+    "name": "Aspen Highlands",
+    "state": "CO",
+    "latitude": 39.1822,
+    "longitude": -106.8556,
+    "base_elevation_m": 2451,
+    "mid_elevation_m": 3114,
+    "summit_elevation_m": 3777
+  },
+  {
+    "id": "buttermilk",
+    "name": "Buttermilk",
+    "state": "CO",
+    "latitude": 39.2058,
+    "longitude": -106.8608,
+    "base_elevation_m": 2399,
+    "mid_elevation_m": 2708,
+    "summit_elevation_m": 3018
+  },
+  {
+    "id": "arapahoe-basin",
+    "name": "Arapahoe Basin",
+    "state": "CO",
+    "latitude": 39.6426,
+    "longitude": -105.8718,
+    "base_elevation_m": 3286,
+    "mid_elevation_m": 3632,
+    "summit_elevation_m": 3978
+  },
+  {
+    "id": "loveland",
+    "name": "Loveland",
+    "state": "CO",
+    "latitude": 39.68,
+    "longitude": -105.8979,
+    "base_elevation_m": 3292,
+    "mid_elevation_m": 3628,
+    "summit_elevation_m": 3965
+  },
+  {
+    "id": "telluride",
+    "name": "Telluride",
+    "state": "CO",
+    "latitude": 37.9375,
+    "longitude": -107.8123,
+    "base_elevation_m": 2659,
+    "mid_elevation_m": 3334,
+    "summit_elevation_m": 4008
+  },
+  {
+    "id": "crested-butte",
+    "name": "Crested Butte",
+    "state": "CO",
+    "latitude": 38.8991,
+    "longitude": -106.9658,
+    "base_elevation_m": 2858,
+    "mid_elevation_m": 3282,
+    "summit_elevation_m": 3707
+  },
+  {
+    "id": "purgatory",
+    "name": "Purgatory",
+    "state": "CO",
+    "latitude": 37.6303,
+    "longitude": -107.814,
+    "base_elevation_m": 2680,
+    "mid_elevation_m": 2990,
+    "summit_elevation_m": 3299
+  },
+  {
+    "id": "eldora",
+    "name": "Eldora",
+    "state": "CO",
+    "latitude": 39.9372,
+    "longitude": -105.5827,
+    "base_elevation_m": 2804,
+    "mid_elevation_m": 3048,
+    "summit_elevation_m": 3292
+  },
+  {
+    "id": "monarch",
+    "name": "Monarch",
+    "state": "CO",
+    "latitude": 38.5122,
+    "longitude": -106.332,
+    "base_elevation_m": 3289,
+    "mid_elevation_m": 3467,
+    "summit_elevation_m": 3645
+  },
+  {
+    "id": "wolf-creek",
+    "name": "Wolf Creek",
+    "state": "CO",
+    "latitude": 37.4722,
+    "longitude": -106.7933,
+    "base_elevation_m": 3139,
+    "mid_elevation_m": 3384,
+    "summit_elevation_m": 3628
+  },
+  {
+    "id": "sunlight",
+    "name": "Sunlight",
+    "state": "CO",
+    "latitude": 39.3997,
+    "longitude": -107.3386,
+    "base_elevation_m": 2403,
+    "mid_elevation_m": 2710,
+    "summit_elevation_m": 3016
+  }
+]
