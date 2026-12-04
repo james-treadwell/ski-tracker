@@ -1,7 +1,7 @@
 /**
  * Ingest jobs called by app/api/jobs/<name>/route.ts. Each returns one RunSummary per ingest_runs row.
  */
-import { and, desc, eq, lt, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, notInArray, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import {
   ensemble6h,
@@ -22,13 +22,13 @@ import {
   fetchModelInitTime,
 } from '../sources/openMeteo';
 import { fetchDailyObservations } from '../sources/snotel';
+import { pruneRawHourly, rollupDaily } from './rollup';
 import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
 
 /** Concurrent upstream requests per model; Open-Meteo's free tier allows 600 calls/min. */
 const POINT_CONCURRENCY = 6;
 /** forecast_hourly has 12 columns; 2,000 rows = 24k bind parameters per insert. */
 const INSERT_CHUNK = 2000;
-const HOURLY_RETENTION_H = 48;
 const DISCUSSIONS_KEPT = 5;
 const SNOTEL_LOOKBACK_DAYS = 7;
 /** Matches the blend's longest period (10d). */
@@ -162,20 +162,16 @@ export async function nws(): Promise<RunSummary[]> {
 // ---------------------------------------------------------------------------
 
 /**
- * Daily: SNOTEL values and pruning of raw hourly output older than 48 h (forecast_daily_by_model
- * keeps history). TODO: avalanche danger once that client exists.
+ * Daily: SNOTEL values, then the rollup of raw hourly output into forecast_daily_by_model, then the
+ * prune of raw rows from runs fetched more than 48 h ago. The prune only runs if the rollup succeeded,
+ * so raw rows are never deleted before they've been rolled up. TODO: avalanche danger.
  */
 export async function dailyObservations(): Promise<RunSummary[]> {
-  return [await ingestSnotel(), await pruneHourly()];
-}
-
-async function pruneHourly(): Promise<RunSummary> {
-  return trackRun({ source: 'prune-hourly' }, async () => {
-    const res = await db
-      .delete(forecastHourly)
-      .where(lt(forecastHourly.validTime, sql`now() - make_interval(hours => ${HOURLY_RETENTION_H})`));
-    return { rows: res.rowCount ?? 0 };
-  });
+  const snotel = await ingestSnotel();
+  const rollup = await trackRun({ source: 'rollup-daily' }, async () => ({ rows: await rollupDaily() }));
+  if (rollup.status !== 'ok') return [snotel, rollup];
+  const prune = await trackRun({ source: 'prune-hourly' }, async () => ({ rows: await pruneRawHourly() }));
+  return [snotel, rollup, prune];
 }
 
 /** Re-fetches the last 7 days for every linked station, so late QC corrections overwrite. */
