@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
   "schedules": {
     "short-range": {
       "schedule": "20 * * * *",
