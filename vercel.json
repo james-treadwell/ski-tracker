@@ -1,0 +1,31 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "short-range": {
+      "schedule": "20 * * * *",
+      "path": "/api/jobs/short-range",
+      "requestMethod": "GET"
+    },
+    "global": {
+      "schedule": "0 4,10,16,22 * * *",
+      "path": "/api/jobs/global",
+      "requestMethod": "GET"
+    },
+    "ensemble": {
+      "schedule": "40 1,7,13,19 * * *",
+      "path": "/api/jobs/ensemble",
+      "requestMethod": "GET"
+    },
+    "nws": {
+      "schedule": "50 */3 * * *",
+      "path": "/api/jobs/nws",
+      "requestMethod": "GET"
+    },
+    "observations": {
+      "schedule": "0 9 * * *",
+      "timezone": "America/Denver",
+      "path": "/api/jobs/observations",
+      "requestMethod": "GET"
+    }
+  }
+}
