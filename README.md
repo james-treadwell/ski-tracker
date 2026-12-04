@@ -1,36 +1,211 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Snowcast
 
-## Getting Started
+Snow forecasts for Colorado ski resorts, at base, mid-mountain and summit, with an honest range.
 
-First, run the development server:
+Snowcast pulls several weather models every few hours, checks each one against what SNOTEL stations
+actually measured, and blends them, giving more weight to the models that have been right lately. The goal
+is one number per resort and elevation band for the next 24 h, 48 h, 72 h, 5 days and 10 days, with a low /
+likely / high range (P10 / P50 / P90) and a confidence level. The NWS forecast discussion and avalanche danger
+appear alongside as context.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+**Production:** https://ski-tracker-alpha.vercel.app (Vercel, Hobby plan) · **Database:** Neon Postgres
+
+## Where things stand
+
+_As of 2026-12-04._ The data pipeline is live and running on schedule. Nothing user-facing exists yet: the
+home page is still the Next.js starter, and the blend that would feed a UI hasn't been written.
+
+| Piece | Status |
+|---|---|
+| Resorts, elevation bands, NWS grid, nearby SNOTEL stations | ✅ Seeded: 20 Colorado resorts, 60 forecast points; 19 resorts linked to stations |
+| Open-Meteo deterministic models (HRRR, NBM, GFS, ECMWF, ICON, GEM) | ✅ Ingested on schedule |
+| Open-Meteo ensembles (ECMWF, GEFS, GEM) as 6-hourly SWE P10/P50/P90 | ✅ Ingested on schedule |
+| NWS gridpoint snowfall and forecast discussions | ✅ Ingested on schedule |
+| SNOTEL daily observations | ✅ Ingested daily |
+| Daily rollup into `forecast_daily_by_model`, 48 h prune of raw rows | ✅ Runs daily with observations |
+| Verification (`/api/jobs/verify` → `model_skill`) | ⏳ Not built |
+| Blend (`blended_forecast`), re-run after each short-range ingest | ⏳ Not built |
+| UI | ⏳ Not built |
+| Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
+
+Known gaps:
+- **Sunlight** has no SNOTEL station within 30 km, so it can't be verified yet.
+- **GEM** and **ICON EPS** don't publish run times that Open-Meteo exposes, so their `init_time` is empty and
+  the rollup falls back to the fetch time.
+- **`ensemble_6h`** is never pruned (it grows by about 9,000 rows a day).
+
+## How it works
+
+```
+Open-Meteo ─┐
+NWS ────────┼─► /api/jobs/* (Vercel Schedules) ─► forecast_hourly, ensemble_6h,
+SNOTEL ─────┘                                     observations, nws_discussions
+                                                          │
+                                       daily rollup ◄─────┘
+                                            │
+                                            ▼
+                                  forecast_daily_by_model ──► verify ⏳ ──► model_skill
+                                                                               │
+                                     blend ⏳ ◄────────────────────────────────┘
+                                       │
+                                       ▼
+                                blended_forecast ──► UI ⏳
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. **Ingest.** Scheduled routes fetch each source and store raw output. Every run writes one `ingest_runs` row
+   per model with its status, error and Open-Meteo calls used.
+2. **Roll up.** Once a day, hourly model output becomes daily snow-phase SWE per point, model, run and day, on
+   the same day boundary as SNOTEL. Raw hourly rows are then deleted 48 h after their run was fetched; the
+   daily rows are kept long term.
+3. **Verify** _(next)_: score each model's daily forecasts against SNOTEL over a rolling 30 days, by lead time
+   (`d1`, `d2-3`, `d4-7`, `d8-10`).
+4. **Blend** _(next)_: weight models by recent skill, apply the ensemble spread for the range, and write the
+   only table the UI reads.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Scheduled jobs
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+All routes live under `app/api/jobs/<name>/route.ts`, accept `GET`, and return 401 unless the request carries
+`Authorization: Bearer $CRON_SECRET`. Schedules are in [`vercel.json`](vercel.json) (Vercel Schedules, beta).
+Times are UTC unless noted. On Hobby every run can start up to 15 minutes late.
 
-## Learn More
+| Route | Schedule | Does | Open-Meteo calls / run |
+|---|---|---|---|
+| `/api/jobs/short-range` | `20 * * * *` | HRRR + NBM, next 48 h, all 60 points | 120 |
+| `/api/jobs/global` | `0 4,10,16,22 * * *` | GFS, ECMWF IFS, ICON, GEM to 10 days + NBM to 11 days | 300 |
+| `/api/jobs/ensemble` | `40 1,7,13,19 * * *` | ECMWF, GEFS, GEM ensembles at each resort's mid point | ~210 |
+| `/api/jobs/nws` | `50 */3 * * *` | Gridpoint snowfall per resort + latest AFD per office | — |
+| `/api/jobs/observations` | `0 9 * * *` America/Denver | SNOTEL (last 7 days), then rollup, then prune | — |
+| `/api/jobs/verify` | daily, after observations | _not built; not scheduled_ | — |
 
-To learn more about Next.js, take a look at the following resources:
+That comes to about 1,230 runs a month (Hobby allows 5,000) and about 4,900 Open-Meteo calls a day (the free
+tier allows 10,000 a day and 600 a minute). The Open-Meteo jobs are offset so the 15-minute delay can't stack
+two of them into the same minute.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Getting started
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Prerequisites
 
-## Deploy on Vercel
+- Node.js 20+ and npm
+- Access to the Neon database and the Vercel project
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Environment
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Copy the project's environment into `.env.local` (`npx vercel env pull .env.local`, or by hand):
+
+| Variable | Needed for | Notes |
+|---|---|---|
+| `DATABASE_URL` | everything | Neon connection string |
+| `CRON_SECRET` | job routes | Random string of at least 16 characters. Must match the value in Vercel, which sends it with every scheduled run. `vercel env pull` won't keep a local-only value |
+| `NWS_USER_AGENT` | NWS, AWDB | Recommended: identify yourself with contact details, e.g. `snowcast (you@example.com)`. Falls back to a generic value |
+
+> ⚠️ **One database for every environment.** Local development, preview deployments and production all use the
+> same `DATABASE_URL`. Anything you run locally (seed, jobs, migrations) changes production data.
+
+### Install, migrate, seed, run
+
+```bash
+npm install
+npx drizzle-kit migrate   # apply migrations in drizzle/
+npm run seed              # resorts, forecast points, NWS grid, SNOTEL stations (safe to re-run)
+npm run dev               # http://localhost:3000
+```
+
+Run a job locally:
+
+```bash
+source <(grep '^CRON_SECRET=' .env.local)
+curl -H "Authorization: Bearer $CRON_SECRET" localhost:3000/api/jobs/short-range
+```
+
+The response lists each run with its status, rows written, calls used and duration.
+
+### Scripts
+
+| Command | Does |
+|---|---|
+| `npm run dev` | Next.js dev server |
+| `npm run build` / `npm start` | Production build / serve |
+| `npm test` | Vitest unit tests (sources, job plumbing, rollup) |
+| `npm run lint` | ESLint |
+| `npm run seed` | `scripts/seed-resorts.ts` with `.env.local` loaded |
+| `npx drizzle-kit generate` | Create a migration after editing `lib/db/schema.ts` |
+| `npx drizzle-kit migrate` | Apply pending migrations |
+
+## Project layout
+
+```
+app/api/jobs/<name>/route.ts  Scheduled job routes (thin wrappers)
+lib/db/schema.ts              All tables (Drizzle)
+lib/db/client.ts              Drizzle over Neon HTTP
+lib/sources/                  API clients: openMeteo.ts, nws.ts, snotel.ts (Zod-validated)
+lib/jobs/run.ts               Auth, ingest_runs tracking, job response
+lib/jobs/ingest.ts            Job bodies
+lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
+scripts/seed-resorts.ts       One-off/idempotent seed
+data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
+drizzle/                      Migrations
+vercel.json                   Framework pin and schedules
+```
+
+## Data sources
+
+| Source | Used for | Notes |
+|---|---|---|
+| [Open-Meteo Forecast API](https://open-meteo.com/en/docs) | Deterministic models | Ids: `ncep_hrrr_conus`, `ncep_nbm_conus`, `gfs_global`, `ecmwf_ifs`, `icon_seamless`, `gem_seamless`. Stored under short keys (`hrrr`, `nbm`, `gfs`, `ecmwf`, `icon`, `gem`) |
+| [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api) | Ensembles | `ecmwf_ifs025` (51 members), `ncep_gefs_seamless` (31), `gem_global` (21). Each member counts as a variable against the call budget |
+| [api.weather.gov](https://www.weather.gov/documentation/services-web-api) | Gridpoint snowfall, forecast discussions | Needs a User-Agent |
+| [NRCS AWDB REST API](https://wcc.sc.egov.usda.gov/awdbRestApi/swagger-ui/index.html) | SNOTEL stations and daily data | Inches and °F, converted to mm, cm and °C |
+
+## Conventions worth knowing
+
+- **Day boundary = SNOTEL's.** Every Colorado SNOTEL station reports on UTC−8 all year. The daily value for
+  date D is the reading at the midnight that ends D, so day D runs from **D 08:00 UTC to D+1 08:00 UTC**.
+  Forecast days in `forecast_daily_by_model` use the same window, so `valid_date` joins straight to
+  `observations.date`.
+- **Daily SNOTEL precip** is the change in the season-to-date total. That total resets to 0 on Oct 1, and drops of
+  up to 0.2 in are treated as gauge noise.
+- **Elevation.** Open-Meteo adjusts temperature for each point's elevation but not precipitation, so base,
+  mid and summit get the same precipitation. They differ through the rain/snow split: each hour's precipitation
+  counts as snow by the band's 2 m temperature (all snow at ≤ 0 °C, all rain at ≥ 2 °C, linear between).
+- **Hour stamps.** Open-Meteo stamps precipitation at the end of the hour; NWS gridpoint hours at the start.
+- **`lead_days`** 1 is the first full day after the model run started; `init_date` is the run's UTC date.
+- **Units.** SWE and precipitation in mm, snow depth and snowfall in cm, temperatures in °C, elevations in m.
+
+## Operations
+
+**Is ingest healthy?** Check `ingest_runs`:
+
+```sql
+SELECT source, model, status, calls_used, started_at, error
+FROM ingest_runs
+ORDER BY id DESC
+LIMIT 30;
+```
+
+Runs still `running` after 10 minutes are marked `error` ("presumed killed") by the next job. Vercel doesn't
+retry failed runs; the next scheduled run picks up the latest data.
+
+**Run a job by hand:** Vercel dashboard → project → Observability → Schedules → pick the schedule →
+**Run Schedule**, or `curl` the production URL with the secret.
+
+**Deploying:** merge to `main`. Vercel builds and deploys production, and the schedules in `vercel.json` go
+live with it. Migrations aren't applied by the build: run `npx drizzle-kit migrate` yourself, and remember it
+hits the shared database.
+
+**`vercel.json` pins `"framework": "nextjs"`.** The Vercel project was created before the app existed and
+detected no framework; without the pin, production serves only `public/` and every route returns 404.
+
+## Next steps
+
+1. `verify` job: score `forecast_daily_by_model` against SNOTEL by lead bucket into `model_skill`, then add it
+   to `vercel.json`.
+2. Blend into `blended_forecast` and re-run it at the end of `short-range`.
+3. UI reading `blended_forecast`, with the NWS discussion beside it.
+4. Avalanche danger in the observations job; resort snow reports.
+5. Prune `ensemble_6h`.
+
+## Contributing
+
+This project uses a Next.js release with breaking changes from older versions, including Cache Components.
+Read the relevant guide in `node_modules/next/dist/docs/` before writing Next.js code; see
+[`AGENTS.md`](AGENTS.md).
