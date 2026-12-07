@@ -1,0 +1,174 @@
+/**
+ * The blend step: load each model's latest output for every point, blend it (lib/blend) and replace
+ * blended_forecast. Runs at the end of the short-range job.
+ */
+import { sql } from 'drizzle-orm';
+import { db } from '../db/client';
+import { blendedForecast, forecastPoints } from '../db/schema';
+import { type BlendedRow, type EnsembleWindow, HORIZON_H, type ModelSeries, blendPoint } from '../blend/forecast';
+import type { ForecastModel } from '../sources/openMeteo';
+
+/** blended_forecast has 11 columns; 2,000 rows = 22k bind parameters per insert. */
+const UPSERT_CHUNK = 2000;
+/** Raw hourly rows are pruned after 48 h, so no usable run is older. */
+const RUN_LOOKBACK_H = 48;
+/** NBM's hourly short-range run stops at 48 h; a run reaching past this is a long-range one. */
+const SHORT_RANGE_H = 72;
+
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
+/**
+ * Hourly series per point and model, newest run first for each hour. Candidate runs per model are
+ * the latest one plus the latest that reaches past 72 h, so NBM's 48 h hourly run doesn't hide its
+ * 11-day run's later hours.
+ */
+async function loadSeries(startS: number): Promise<Map<number, ModelSeries[]>> {
+  const from = new Date(startS * 1000).toISOString();
+  const to = new Date((startS + HORIZON_H * 3600) * 1000).toISOString();
+  const { rows } = await db.execute(sql`
+    WITH runs AS (
+      SELECT id, model, coalesce(init_time, started_at) AS issued
+      FROM ingest_runs
+      WHERE source = 'open-meteo' AND status = 'ok'
+        AND started_at > now() - make_interval(hours => ${RUN_LOOKBACK_H})
+    ),
+    latest AS (
+      SELECT DISTINCT ON (model) id FROM runs ORDER BY model, issued DESC, id DESC
+    ),
+    latest_long AS (
+      SELECT DISTINCT ON (model) id FROM runs r
+      WHERE EXISTS (
+        SELECT 1 FROM forecast_hourly f
+        WHERE f.run_id = r.id AND f.valid_time > now() + make_interval(hours => ${SHORT_RANGE_H})
+      )
+      ORDER BY model, issued DESC, id DESC
+    ),
+    hours AS (
+      SELECT DISTINCT ON (f.point_id, r.model, f.valid_time)
+        f.point_id, r.model, f.valid_time, r.issued,
+        f.qpf_mm, f.temp_c, f.t700_c, f.freezing_level_m
+      FROM forecast_hourly f
+      JOIN runs r ON r.id = f.run_id
+      WHERE f.run_id IN (SELECT id FROM latest UNION SELECT id FROM latest_long)
+        AND f.valid_time > ${from}::timestamptz AND f.valid_time <= ${to}::timestamptz
+      ORDER BY f.point_id, r.model, f.valid_time, r.issued DESC, r.id DESC
+    )
+    SELECT point_id, model,
+      array_agg(extract(epoch FROM valid_time)::float8 ORDER BY valid_time) AS t,
+      array_agg((extract(epoch FROM valid_time - issued) / 3600)::float8 ORDER BY valid_time) AS lead_h,
+      array_agg(qpf_mm::float8 ORDER BY valid_time) AS qpf,
+      array_agg(temp_c::float8 ORDER BY valid_time) AS temp,
+      array_agg(t700_c::float8 ORDER BY valid_time) AS t700,
+      array_agg(freezing_level_m::float8 ORDER BY valid_time) AS fzl
+    FROM hours
+    GROUP BY point_id, model
+  `);
+
+  const byPoint = new Map<number, ModelSeries[]>();
+  for (const r of rows as Record<string, unknown[] | unknown>[]) {
+    const arr = (k: string) => (r[k] as unknown[]).map(num);
+    const pointId = Number(r.point_id);
+    const series: ModelSeries = {
+      model: r.model as ForecastModel,
+      t: arr('t') as number[],
+      leadH: arr('lead_h') as number[],
+      qpfMm: arr('qpf'),
+      tempC: arr('temp'),
+      t700C: arr('t700'),
+      freezingLevelM: arr('fzl'),
+    };
+    byPoint.set(pointId, [...(byPoint.get(pointId) ?? []), series]);
+  }
+  return byPoint;
+}
+
+/** Each ensemble's latest run, by resort (the ensemble is fetched at the mid point only). */
+async function loadEnsemble(startS: number): Promise<Map<number, EnsembleWindow[]>> {
+  const from = new Date((startS - 6 * 3600) * 1000).toISOString();
+  const { rows } = await db.execute(sql`
+    WITH latest AS (
+      SELECT DISTINCT ON (model) id
+      FROM ingest_runs
+      WHERE source = 'open-meteo-ensemble' AND status = 'ok'
+      ORDER BY model, coalesce(init_time, started_at) DESC, id DESC
+    )
+    SELECT p.resort_id, e.model, extract(epoch FROM e.valid_start)::float8 AS valid_start,
+      e.swe_p10::float8 AS p10, e.swe_p50::float8 AS p50, e.swe_p90::float8 AS p90, e.members
+    FROM ensemble_6h e
+    JOIN forecast_points p ON p.id = e.point_id
+    WHERE e.run_id IN (SELECT id FROM latest) AND e.valid_start > ${from}::timestamptz
+      AND e.swe_p10 IS NOT NULL AND e.swe_p50 IS NOT NULL AND e.swe_p90 IS NOT NULL
+  `);
+
+  const byResort = new Map<number, EnsembleWindow[]>();
+  for (const r of rows as Record<string, unknown>[]) {
+    const resortId = Number(r.resort_id);
+    const w: EnsembleWindow = {
+      model: String(r.model),
+      validStart: Number(r.valid_start),
+      p10: Number(r.p10),
+      p50: Number(r.p50),
+      p90: Number(r.p90),
+      members: Number(r.members),
+    };
+    byResort.set(resortId, [...(byResort.get(resortId) ?? []), w]);
+  }
+  return byResort;
+}
+
+/** Top of the current hour, unix seconds. */
+export const currentHourS = (now = Date.now()) => Math.floor(now / 3_600_000) * 3600;
+
+/** Blend every point; no writes. */
+export async function computeBlend(startS = currentHourS()): Promise<(BlendedRow & { pointId: number })[]> {
+  const [points, series, ensemble] = await Promise.all([
+    db.select({ id: forecastPoints.id, resortId: forecastPoints.resortId, elevM: forecastPoints.elevM }).from(forecastPoints),
+    loadSeries(startS),
+    loadEnsemble(startS),
+  ]);
+  return points.flatMap((p) =>
+    blendPoint({
+      elevM: p.elevM,
+      startS,
+      series: series.get(p.id) ?? [],
+      ensemble: ensemble.get(p.resortId) ?? [],
+    }).map((row) => ({ pointId: p.id, ...row })),
+  );
+}
+
+/**
+ * Blend and replace blended_forecast in one transaction: upsert every row with the same computed_at,
+ * then delete rows from earlier blends (past hours, periods no longer covered). Returns rows written.
+ */
+export async function runBlend(): Promise<number> {
+  const rows = await computeBlend();
+  if (rows.length === 0) throw new Error('blend produced no rows; is there recent forecast_hourly data?');
+
+  const computedAt = new Date();
+  const values = rows.map((r) => ({ ...r, computedAt }));
+  const upserts = [];
+  for (let i = 0; i < values.length; i += UPSERT_CHUNK) {
+    upserts.push(
+      db
+        .insert(blendedForecast)
+        .values(values.slice(i, i + UPSERT_CHUNK))
+        .onConflictDoUpdate({
+          target: [blendedForecast.pointId, blendedForecast.period, blendedForecast.validStart],
+          set: {
+            validEnd: sql`excluded.valid_end`,
+            snowP10Cm: sql`excluded.snow_p10_cm`,
+            snowP50Cm: sql`excluded.snow_p50_cm`,
+            snowP90Cm: sql`excluded.snow_p90_cm`,
+            sweP50Mm: sql`excluded.swe_p50_mm`,
+            snowLevelM: sql`excluded.snow_level_m`,
+            confidence: sql`excluded.confidence`,
+            computedAt: sql`excluded.computed_at`,
+          },
+        }),
+    );
+  }
+  const prune = db.delete(blendedForecast).where(sql`${blendedForecast.computedAt} < ${computedAt.toISOString()}::timestamptz`);
+  // neon-http runs a batch as one transaction, so readers never see a half-written blend.
+  await db.batch([upserts[0], ...upserts.slice(1), prune]);
+  return rows.length;
+}

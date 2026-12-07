@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import type { ForecastModel } from '../sources/openMeteo';
+import { type EnsembleWindow, type ModelSeries, blendPoint, confidenceFromRange, poolEnsemble } from './forecast';
+
+const H = 3600;
+const START = Date.UTC(2026, 11, 7, 12) / 1000; // 12Z, aligned to an ensemble window
+
+/** A model reaching `hours` hours past START, issued `ageH` hours before START, with constant values. */
+function series(
+  model: ForecastModel,
+  hours: number,
+  v: { qpf?: number | null; temp?: number; t700?: number | null; fzl?: number | null; ageH?: number } = {},
+): ModelSeries {
+  const n = hours;
+  const t = Array.from({ length: n }, (_, i) => START + (i + 1) * H);
+  return {
+    model,
+    t,
+    leadH: t.map((x) => (x - START) / H + (v.ageH ?? 0)),
+    qpfMm: t.map(() => (v.qpf === undefined ? 1 : v.qpf)),
+    tempC: t.map(() => v.temp ?? -10),
+    t700C: t.map(() => (v.t700 === undefined ? null : v.t700)),
+    freezingLevelM: t.map(() => (v.fzl === undefined ? null : v.fzl)),
+  };
+}
+
+const rowsOf = (rows: ReturnType<typeof blendPoint>, period: string) => rows.filter((r) => r.period === period);
+
+describe('blendPoint', () => {
+  it('writes hourly rows for 72 h and every period the models fully cover', () => {
+    const rows = blendPoint({ elevM: 3000, startS: START, series: [series('nbm', 240)], ensemble: [] });
+    expect(rowsOf(rows, 'hourly')).toHaveLength(72);
+    for (const p of ['24h', '48h', '72h', '5d', '10d']) expect(rowsOf(rows, p)).toHaveLength(1);
+    const [d1] = rowsOf(rows, '24h');
+    expect(d1.validStart.getTime()).toBe(START * 1000);
+    expect(d1.validEnd.getTime()).toBe((START + 24 * H) * 1000);
+    expect(d1.sweP50Mm).toBeCloseTo(24);
+  });
+
+  it('leaves out periods past the first uncovered hour instead of reporting them short', () => {
+    const rows = blendPoint({ elevM: 3000, startS: START, series: [series('hrrr', 30)], ensemble: [] });
+    expect(rowsOf(rows, 'hourly')).toHaveLength(30);
+    expect(rowsOf(rows, '24h')).toHaveLength(1);
+    expect(rowsOf(rows, '48h')).toHaveLength(0);
+  });
+
+  it('fills HRRR’s gap past 48 h with the other models (renormalized weights)', () => {
+    const rows = blendPoint({
+      elevM: 3000,
+      startS: START,
+      series: [series('hrrr', 48, { qpf: 4 }), series('ecmwf', 240, { qpf: 1 })],
+      ensemble: [],
+    });
+    const hourly = rowsOf(rows, 'hourly');
+    // d1: hrrr 3, ecmwf 2 → (3·4 + 2·1) / 5
+    expect(hourly[0].sweP50Mm).toBeCloseTo(2.8);
+    // after 48 h only ECMWF is left
+    expect(hourly[50].sweP50Mm).toBeCloseTo(1);
+    expect(rowsOf(rows, '10d')).toHaveLength(1);
+  });
+
+  it('keeps the d8-10 weight for hours just past 240 h after an older run’s init', () => {
+    // A run issued 6 h before START reaches lead 246 h at the end of the 10-day window.
+    const rows = blendPoint({ elevM: 3000, startS: START, series: [series('nbm', 240, { ageH: 6 })], ensemble: [] });
+    expect(rowsOf(rows, '10d')).toHaveLength(1);
+  });
+
+  it('skips a model-hour with no QPF without ending coverage when another model has it', () => {
+    const gappy = series('gfs', 48, { qpf: 2 });
+    gappy.qpfMm[5] = null;
+    const rows = blendPoint({ elevM: 3000, startS: START, series: [gappy, series('gem', 48, { qpf: 1 })], ensemble: [] });
+    const hourly = rowsOf(rows, 'hourly');
+    expect(hourly).toHaveLength(48);
+    expect(hourly[5].sweP50Mm).toBeCloseTo(1);
+    expect(hourly[4].sweP50Mm).toBeCloseTo(1.5);
+  });
+
+  it('turns rain into no snow below the snow level and uses the freezing level when there is one', () => {
+    // Freezing level 2,700 m → snow level 2,400 m: base at 2,000 m all rain, summit at 2,800 m all snow.
+    const s = [series('gfs', 24, { qpf: 1, temp: 1, fzl: 2700 })];
+    const base = rowsOf(blendPoint({ elevM: 2000, startS: START, series: s, ensemble: [] }), '24h')[0];
+    const summit = rowsOf(blendPoint({ elevM: 2800, startS: START, series: s, ensemble: [] }), '24h')[0];
+    expect(base.sweP50Mm).toBe(0);
+    expect(base.snowP50Cm).toBe(0);
+    expect(summit.sweP50Mm).toBeCloseTo(24);
+    expect(summit.snowLevelM).toBe(2400);
+  });
+
+  it('converts SWE to snow with the Kuchera SLR of the column maximum', () => {
+    // −10 °C → SLR ≈ 20: 24 mm SWE → ~48 cm.
+    const [d1] = rowsOf(blendPoint({ elevM: 3000, startS: START, series: [series('ecmwf', 24, { temp: -10 })], ensemble: [] }), '24h');
+    expect(d1.snowP50Cm).toBeCloseTo(48, 0);
+    // A warmer 700 hPa layer above a 2,500 m point raises T_max and lowers the SLR.
+    const [warmNose] = rowsOf(
+      blendPoint({ elevM: 2500, startS: START, series: [series('gfs', 24, { temp: -10, t700: -4 })], ensemble: [] }),
+      '24h',
+    );
+    expect(warmNose.snowP50Cm).toBeLessThan(d1.snowP50Cm);
+  });
+
+  it('applies the ensemble ratios over the period and has no range or confidence without one', () => {
+    const windows: EnsembleWindow[] = [0, 6, 12, 18].map((h) => ({
+      model: 'gefs',
+      validStart: START + h * H,
+      p10: 1,
+      p50: 2,
+      p90: 4,
+      members: 31,
+    }));
+    const s = [series('ecmwf', 24)];
+    const [withEns] = rowsOf(blendPoint({ elevM: 3000, startS: START, series: s, ensemble: windows }), '24h');
+    expect(withEns.snowP10Cm).toBeCloseTo(withEns.snowP50Cm / 2, 1);
+    expect(withEns.snowP90Cm).toBeCloseTo(withEns.snowP50Cm * 2, 1);
+    expect(withEns.confidence).toBeCloseTo(1 - 1.5 / 2.5);
+
+    const [noEns] = rowsOf(blendPoint({ elevM: 3000, startS: START, series: s, ensemble: [] }), '24h');
+    expect(noEns.snowP10Cm).toBe(noEns.snowP50Cm);
+    expect(noEns.snowP90Cm).toBe(noEns.snowP50Cm);
+    expect(noEns.confidence).toBeNull();
+  });
+
+  it('writes nothing when no model has data', () => {
+    expect(blendPoint({ elevM: 3000, startS: START, series: [], ensemble: [] })).toEqual([]);
+  });
+});
+
+describe('poolEnsemble', () => {
+  it('averages ensembles per window weighted by member count', () => {
+    const pooled = poolEnsemble([
+      { model: 'ecmwf_ens', validStart: START, p10: 0, p50: 2, p90: 4, members: 51 },
+      { model: 'geps', validStart: START, p10: 0, p50: 8, p90: 10, members: 21 },
+      { model: 'gefs', validStart: START, p10: 0, p50: 0, p90: 0, members: 0 },
+    ]);
+    expect(pooled.get(START)!.p50).toBeCloseTo((51 * 2 + 21 * 8) / 72);
+  });
+});
+
+describe('confidenceFromRange', () => {
+  it('is 1 when tight or dry, 0 when P10 is zero, null without an ensemble', () => {
+    expect(confidenceFromRange(10, 10, true)).toBe(1);
+    expect(confidenceFromRange(0, 0, true)).toBe(1);
+    expect(confidenceFromRange(0, 5, true)).toBe(0);
+    expect(confidenceFromRange(5, 5, false)).toBeNull();
+  });
+});

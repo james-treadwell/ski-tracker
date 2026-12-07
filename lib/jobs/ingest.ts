@@ -22,6 +22,9 @@ import {
   fetchModelInitTime,
 } from '../sources/openMeteo';
 import { fetchDailyObservations } from '../sources/snotel';
+import { revalidateTag } from 'next/cache';
+import { FORECAST_TAG } from '../data/forecast';
+import { runBlend } from './blend';
 import { pruneRawHourly, rollupDaily } from './rollup';
 import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
 
@@ -59,10 +62,18 @@ async function ingestForecastModel(model: ForecastModel, horizon: Horizon): Prom
   });
 }
 
-/** Hourly: HRRR and NBM for the next 48 h at every point. TODO: re-run the blend once it exists. */
+/**
+ * Hourly: HRRR and NBM for the next 48 h at every point, then the blend, then the "forecast" cache
+ * tag is expired so the next page visit reads the new blend. The blend runs even if an ingest
+ * failed: it uses each model's latest good run, and the hour has moved on regardless.
+ */
 export async function shortRange(): Promise<RunSummary[]> {
   const models = ['hrrr', 'nbm'] as const;
-  return mapLimit(models, MODEL_CONCURRENCY, (m) => ingestForecastModel(m, { forecastHours: 48 }));
+  const ingests = await mapLimit(models, MODEL_CONCURRENCY, (m) => ingestForecastModel(m, { forecastHours: 48 }));
+  const blend = await trackRun({ source: 'blend' }, async () => ({ rows: await runBlend() }));
+  // { expire: 0 }: route handlers can't use updateTag, and 'max' would serve the old blend once more.
+  if (blend.status === 'ok') revalidateTag(FORECAST_TAG, { expire: 0 });
+  return [...ingests, blend];
 }
 
 /** Every 6 h: GFS, ECMWF IFS, ICON and GEM to 10 days, plus NBM to 11 days. */
