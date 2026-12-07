@@ -76,9 +76,9 @@ describe('unit formatters', () => {
 describe('confidenceLevel', () => {
   it('labels confidence', () => {
     expect(confidenceLevel(null)).toBeNull();
-    expect(confidenceLevel(0.6)).toBe('High');
-    expect(confidenceLevel(0.3)).toBe('Medium');
-    expect(confidenceLevel(0.29)).toBe('Low');
+    expect(confidenceLevel('high')).toBe('High');
+    expect(confidenceLevel('medium')).toBe('Medium');
+    expect(confidenceLevel('low')).toBe('Low');
   });
 });
 

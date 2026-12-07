@@ -90,9 +90,11 @@ export default function MethodologyPage() {
           <li>
             <strong>Weighted average.</strong> We average the models&apos; snow-water amounts, giving more weight to the
             models that do better at that range. The high-resolution HRRR counts most in the first day and drops out
-            after two, when its forecast ends. The global models carry the later days. For now the weights are fixed
-            starting values. Once enough history has built up, they will come from how each model has recently
-            compared with SNOTEL measurements at each resort.
+            after two, when its forecast ends. The global models carry the later days. Every day we check each model&apos;s
+            recent forecasts against SNOTEL measurements at each resort (on days cold enough that precipitation fell
+            as snow), and shift weight toward the ones that have been closer. With little history the shift is
+            small: after 15 scored days a model has moved halfway from its starting weight, and further as days
+            add up.
           </li>
           <li>
             <strong>Water into snow.</strong> Colder snow is fluffier, so the same water makes more snow. We use the
@@ -104,7 +106,8 @@ export default function MethodologyPage() {
             <strong>Range.</strong> The headline number is the most likely amount (the median). The range runs from
             the 10th to the 90th percentile: roughly a 1-in-10 chance of less than the low end and a 1-in-10 chance of
             more than the high end. We take how wide the ensembles&apos; spread is compared with their median and
-            apply that to our blended amount. The confidence badge describes how tight that range is.
+            apply that to our blended amount. The confidence badge combines how wide that range is with how much the
+            models disagree with each other: high when both are tight, low when either is wide.
           </li>
           <li>
             <strong>Totals.</strong> Hourly amounts add up to totals for the next 24 hours, 48 hours, 72 hours, 5 days

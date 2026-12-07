@@ -119,6 +119,39 @@ describe('blendPoint', () => {
     expect(noEns.confidence).toBeNull();
   });
 
+  it('labels period confidence from the range and model agreement, and leaves hourly rows unlabelled', () => {
+    const windows: EnsembleWindow[] = [0, 6, 12, 18].map((h) => ({
+      model: 'gefs',
+      validStart: START + h * H,
+      p10: 1.8,
+      p50: 2,
+      p90: 2.4,
+      members: 31,
+    }));
+    const agree = blendPoint({ elevM: 3000, startS: START, series: [series('ecmwf', 24), series('gfs', 24)], ensemble: windows });
+    expect(rowsOf(agree, '24h')[0].confidenceLevel).toBe('high');
+    expect(rowsOf(agree, 'hourly').every((r) => r.confidenceLevel === null)).toBe(true);
+
+    const disagree = blendPoint({
+      elevM: 3000,
+      startS: START,
+      series: [series('ecmwf', 24, { qpf: 0.2 }), series('gfs', 24, { qpf: 2 })],
+      ensemble: windows,
+    });
+    expect(rowsOf(disagree, '24h')[0].confidenceLevel).toBe('low');
+  });
+
+  it('uses the weights it is given', () => {
+    const s = [series('ecmwf', 24, { qpf: 0.5 }), series('gfs', 24, { qpf: 1.5 })];
+    const even = rowsOf(blendPoint({ elevM: 3000, startS: START, series: s, ensemble: [], weightFor: () => 1 }), '24h')[0];
+    const gfsOnly = rowsOf(
+      blendPoint({ elevM: 3000, startS: START, series: s, ensemble: [], weightFor: (m) => (m === 'gfs' ? 1 : 0) }),
+      '24h',
+    )[0];
+    expect(even.sweP50Mm).toBeCloseTo(24);
+    expect(gfsOnly.sweP50Mm).toBeCloseTo(36);
+  });
+
   it('writes nothing when no model has data', () => {
     expect(blendPoint({ elevM: 3000, startS: START, series: [], ensemble: [] })).toEqual([]);
   });
