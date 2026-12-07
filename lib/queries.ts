@@ -1,0 +1,293 @@
+/**
+ * Read queries, shared by pages (called directly from server components) and the /api/resorts routes
+ * (for outside use and debugging).
+ *
+ * Every query is cached ('use cache') and tagged. Jobs expire the tags when the data changes:
+ *   - "forecast": short-range, after each blend (hourly)
+ *   - "conditions": observations, after SNOTEL (daily)
+ * cacheLife is only a backstop in case a revalidation is missed.
+ */
+import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
+import { cacheLife, cacheTag } from 'next/cache';
+import { blendPoint } from './blend/forecast';
+import { STARTING_WEIGHTS } from './blend/weights';
+import { db } from './db/client';
+import {
+  avalancheDanger,
+  blendedForecast,
+  forecastPoints,
+  modelSkill,
+  observations,
+  resortReports,
+  resorts,
+  resortStations,
+  snotelStations,
+} from './db/schema';
+import { currentHourS, loadEnsemble, loadSeries } from './jobs/blend';
+
+export const FORECAST_TAG = 'forecast';
+export const CONDITIONS_TAG = 'conditions';
+
+/** Days of SNOTEL history returned by getResortConditions. */
+const CONDITIONS_DAYS = 14;
+
+/** Slugs are lowercase words joined by hyphens; anything else can't match and isn't worth a cache entry. */
+export const isSlug = (s: string) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s);
+
+const BAND_ORDER = { base: 0, mid: 1, summit: 2 } as const;
+const byBand = <T extends { band: keyof typeof BAND_ORDER }>(a: T, b: T) => BAND_ORDER[a.band] - BAND_ORDER[b.band];
+
+/** Resort fields returned to readers (no internal id). */
+const resortInfo = {
+  slug: resorts.slug,
+  name: resorts.name,
+  region: resorts.region,
+  lat: resorts.lat,
+  lon: resorts.lon,
+  baseElevM: resorts.baseElevM,
+  summitElevM: resorts.summitElevM,
+  timezone: resorts.timezone,
+};
+
+/** blended_forecast columns a reader needs (no point id, no computed_at). */
+const periodColumns = {
+  period: blendedForecast.period,
+  validStart: blendedForecast.validStart,
+  validEnd: blendedForecast.validEnd,
+  snowP10Cm: blendedForecast.snowP10Cm,
+  snowP50Cm: blendedForecast.snowP50Cm,
+  snowP90Cm: blendedForecast.snowP90Cm,
+  sweP50Mm: blendedForecast.sweP50Mm,
+  snowLevelM: blendedForecast.snowLevelM,
+  confidence: blendedForecast.confidence,
+};
+
+async function resortBySlug(slug: string) {
+  const [resort] = await db
+    .select({ id: resorts.id, avyCenterId: resorts.avyCenterId, info: resortInfo })
+    .from(resorts)
+    .where(eq(resorts.slug, slug))
+    .limit(1);
+  return resort ?? null;
+}
+
+async function pointsOf(resortId: number) {
+  const points = await db
+    .select({ id: forecastPoints.id, band: forecastPoints.band, elevM: forecastPoints.elevM })
+    .from(forecastPoints)
+    .where(eq(forecastPoints.resortId, resortId));
+  return points.sort(byBand);
+}
+
+const latest = (dates: Date[]) => dates.reduce<Date | null>((a, d) => (a && a > d ? a : d), null);
+
+// ---------------------------------------------------------------------------
+// /api/resorts
+// ---------------------------------------------------------------------------
+
+/** Every resort, A–Z, with each band's blended totals (24h … 10d) for an index page. */
+export async function getResorts() {
+  'use cache';
+  cacheTag(FORECAST_TAG);
+  cacheLife('hours');
+
+  const rows = await db
+    .select({
+      resortId: resorts.id,
+      resort: resortInfo,
+      band: forecastPoints.band,
+      elevM: forecastPoints.elevM,
+      computedAt: blendedForecast.computedAt,
+      total: periodColumns,
+    })
+    .from(resorts)
+    .innerJoin(forecastPoints, eq(forecastPoints.resortId, resorts.id))
+    .leftJoin(blendedForecast, and(eq(blendedForecast.pointId, forecastPoints.id), ne(blendedForecast.period, 'hourly')))
+    .orderBy(asc(resorts.name), asc(blendedForecast.validEnd));
+
+  type Band = { band: (typeof rows)[number]['band']; elevM: number; totals: NonNullable<(typeof rows)[number]['total']>[] };
+  const out = new Map<number, { resort: (typeof rows)[number]['resort']; bands: Map<string, Band> }>();
+  for (const r of rows) {
+    const entry = out.get(r.resortId) ?? { resort: r.resort, bands: new Map<string, Band>() };
+    out.set(r.resortId, entry);
+    const band = entry.bands.get(r.band) ?? { band: r.band, elevM: r.elevM, totals: [] };
+    entry.bands.set(r.band, band);
+    if (r.total) band.totals.push(r.total);
+  }
+  return {
+    computedAt: latest(rows.flatMap((r) => (r.computedAt ? [r.computedAt] : []))),
+    resorts: [...out.values()].map(({ resort, bands }) => ({ ...resort, bands: [...bands.values()].sort(byBand) })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// /api/resorts/[slug]/forecast
+// ---------------------------------------------------------------------------
+
+/** One resort's blend for each band: hourly rows (72 h) and totals. Null for an unknown slug. */
+export async function getResortForecast(slug: string) {
+  'use cache';
+  cacheTag(FORECAST_TAG);
+  cacheLife('hours');
+
+  const resort = await resortBySlug(slug);
+  if (!resort) return null;
+  const points = await pointsOf(resort.id);
+  const rows = points.length
+    ? await db
+        .select({ pointId: blendedForecast.pointId, computedAt: blendedForecast.computedAt, row: periodColumns })
+        .from(blendedForecast)
+        .where(inArray(blendedForecast.pointId, points.map((p) => p.id)))
+        .orderBy(asc(blendedForecast.validStart), asc(blendedForecast.validEnd))
+    : [];
+
+  return {
+    resort: resort.info,
+    computedAt: latest(rows.map((r) => r.computedAt)),
+    bands: points.map((p) => {
+      const own = rows.filter((r) => r.pointId === p.id).map((r) => r.row);
+      return {
+        band: p.band,
+        elevM: p.elevM,
+        hourly: own.filter((r) => r.period === 'hourly'),
+        totals: own.filter((r) => r.period !== 'hourly'),
+      };
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// /api/resorts/[slug]/models
+// ---------------------------------------------------------------------------
+
+/**
+ * What goes into one resort's blend: each model's own totals per band (its latest run through the same
+ * snow-level and SLR rules as the blend, weight 1, no ensemble), the weights the blend uses, verification
+ * scores, and the ensemble windows. Null for an unknown slug.
+ */
+export async function getResortModels(slug: string) {
+  'use cache';
+  cacheTag(FORECAST_TAG);
+  cacheLife('hours');
+
+  const resort = await resortBySlug(slug);
+  if (!resort) return null;
+  const startS = currentHourS();
+  const points = await pointsOf(resort.id);
+  const [series, ensemble, skill] = await Promise.all([
+    loadSeries(startS, points.map((p) => p.id)),
+    loadEnsemble(startS, [resort.id]),
+    db
+      .select({ model: modelSkill.model, leadBucket: modelSkill.leadBucket, maeMm: modelSkill.maeMm, biasMm: modelSkill.biasMm, n: modelSkill.n, windowEnd: modelSkill.windowEnd })
+      .from(modelSkill)
+      .where(
+        and(
+          eq(modelSkill.resortId, resort.id),
+          eq(modelSkill.windowEnd, sql`(SELECT max(${modelSkill.windowEnd}) FROM ${modelSkill} WHERE ${modelSkill.resortId} = ${resort.id})`),
+        ),
+      ),
+  ]);
+
+  return {
+    resort: resort.info,
+    validFrom: new Date(startS * 1000),
+    // Until verification fills model_skill, the blend uses the starting weights.
+    weights: { source: skill.length ? 'model_skill' : 'starting', starting: STARTING_WEIGHTS },
+    skill,
+    bands: points.map((p) => ({
+      band: p.band,
+      elevM: p.elevM,
+      models: (series.get(p.id) ?? [])
+        .sort((a, b) => a.model.localeCompare(b.model))
+        .map((s) => ({
+          model: s.model,
+          // The newest run covers the first hour; NBM's later hours can come from its older 11-day run.
+          issuedAt: s.t.length ? new Date((s.t[0] - s.leadH[0] * 3600) * 1000) : null,
+          hoursCovered: s.t.length,
+          totals: blendPoint({ elevM: p.elevM, startS, series: [s], ensemble: [], weightFor: () => 1 })
+            .filter((r) => r.period !== 'hourly')
+            .map(({ period, validStart, validEnd, snowP50Cm, sweP50Mm, snowLevelM }) => ({ period, validStart, validEnd, snowCm: snowP50Cm, sweMm: sweP50Mm, snowLevelM })),
+        })),
+    })),
+    ensemble: (ensemble.get(resort.id) ?? [])
+      .sort((a, b) => a.model.localeCompare(b.model) || a.validStart - b.validStart)
+      .map((w) => ({ ...w, validStart: new Date(w.validStart * 1000) })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// /api/resorts/[slug]/conditions
+// ---------------------------------------------------------------------------
+
+/**
+ * Observed conditions: the resort's SNOTEL stations with their last 14 days, the latest resort
+ * reports, and the avalanche danger for the resort's forecast center on its latest day. Null for an
+ * unknown slug.
+ */
+export async function getResortConditions(slug: string) {
+  'use cache';
+  cacheTag(CONDITIONS_TAG);
+  cacheLife('hours');
+
+  const resort = await resortBySlug(slug);
+  if (!resort) return null;
+  const since = new Date(Date.now() - CONDITIONS_DAYS * 86_400_000).toISOString().slice(0, 10);
+
+  const [stations, obs, reports, avalanche] = await Promise.all([
+    db
+      .select({
+        triplet: snotelStations.triplet,
+        name: snotelStations.name,
+        elevM: snotelStations.elevM,
+        lat: snotelStations.lat,
+        lon: snotelStations.lon,
+        distanceKm: resortStations.distanceKm,
+        elevDiffM: resortStations.elevDiffM,
+        weight: resortStations.weight,
+      })
+      .from(resortStations)
+      .innerJoin(snotelStations, eq(snotelStations.triplet, resortStations.triplet))
+      .where(eq(resortStations.resortId, resort.id))
+      .orderBy(asc(resortStations.distanceKm)),
+    db
+      .select({
+        triplet: observations.triplet,
+        day: {
+          date: observations.date,
+          sweMm: observations.sweMm,
+          depthCm: observations.depthCm,
+          precipMm: observations.precipMm,
+          tminC: observations.tminC,
+          tmaxC: observations.tmaxC,
+        },
+      })
+      .from(observations)
+      .innerJoin(resortStations, and(eq(resortStations.triplet, observations.triplet), eq(resortStations.resortId, resort.id)))
+      .where(gte(observations.date, since))
+      .orderBy(desc(observations.date)),
+    db
+      .select({ reportedAt: resortReports.reportedAt, new24hCm: resortReports.new24hCm, new48hCm: resortReports.new48hCm, baseDepthCm: resortReports.baseDepthCm, source: resortReports.source })
+      .from(resortReports)
+      .where(eq(resortReports.resortId, resort.id))
+      .orderBy(desc(resortReports.reportedAt))
+      .limit(5),
+    resort.avyCenterId
+      ? db
+          .select({ zone: avalancheDanger.zone, date: avalancheDanger.date, level: avalancheDanger.level })
+          .from(avalancheDanger)
+          .where(
+            and(
+              eq(avalancheDanger.avyCenterId, resort.avyCenterId),
+              eq(avalancheDanger.date, sql`(SELECT max(${avalancheDanger.date}) FROM ${avalancheDanger} WHERE ${avalancheDanger.avyCenterId} = ${resort.avyCenterId})`),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+
+  return {
+    resort: resort.info,
+    stations: stations.map((s) => ({ ...s, days: obs.filter((o) => o.triplet === s.triplet).map((o) => o.day) })),
+    reports,
+    avalanche: { centerId: resort.avyCenterId, zones: avalanche },
+  };
+}

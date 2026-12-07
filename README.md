@@ -25,6 +25,7 @@ every hour. Nothing user-facing exists yet: the home page is still the Next.js s
 | Daily rollup into `forecast_daily_by_model`, 48 h prune of raw rows | ✅ Runs daily with observations |
 | Verification (`/api/jobs/verify` → `model_skill`) | ⏳ Not built |
 | Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly, using starting weights (placeholders) until verification exists |
+| Read API (`/api/resorts/…`) | ✅ Cached, refreshed by the jobs |
 | UI | ⏳ Not built |
 | Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
 
@@ -83,6 +84,24 @@ That comes to about 1,230 runs a month (Hobby allows 5,000) and about 4,900 Open
 tier allows 10,000 a day and 600 a minute). The Open-Meteo jobs are offset so the 15-minute delay can't stack
 two of them into the same minute.
 
+## Read API
+
+Public, read-only JSON. Pages call the same functions in `lib/queries.ts` directly; the routes are for outside
+use and for debugging in the browser.
+
+| Route | Returns |
+|---|---|
+| `GET /api/resorts` | Every resort with each band's blended totals (24h … 10d) |
+| `GET /api/resorts/[slug]/forecast` | The blend per band: hourly rows for 72 h, and totals with P10/P50/P90, snow level and confidence |
+| `GET /api/resorts/[slug]/models` | Each model's own totals per band (same snow rules, no weighting), the weights in use, `model_skill` scores and the ensemble windows |
+| `GET /api/resorts/[slug]/conditions` | Nearby SNOTEL stations with the last 14 days, resort reports and avalanche danger |
+
+Unknown slugs return 404. Snow is in cm, SWE in mm, elevations in m, times in UTC (ISO 8601).
+
+Every query is cached with `'use cache'` and tagged. `short-range` expires `forecast` after each blend and
+`observations` expires `conditions` after SNOTEL, both with `revalidateTag(tag, { expire: 0 })`, so the next
+request reads fresh data. `/api/resorts` is prerendered at build time and refreshed the same way.
+
 ## Getting started
 
 ### Prerequisites
@@ -137,6 +156,7 @@ The response lists each run with its status, rows written, calls used and durati
 
 ```
 app/api/jobs/<name>/route.ts  Scheduled job routes (thin wrappers)
+app/api/resorts/              Read API routes (thin wrappers over lib/queries.ts)
 lib/db/schema.ts              All tables (Drizzle)
 lib/db/client.ts              Drizzle over Neon HTTP
 lib/sources/                  API clients: openMeteo.ts, nws.ts, snotel.ts (Zod-validated)
@@ -145,7 +165,7 @@ lib/jobs/ingest.ts            Job bodies
 lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
 lib/jobs/blend.ts             Blend loader and blended_forecast writer
 lib/blend/                    Blend math (pure, unit-tested)
-lib/data/                     Cached reads for pages, tagged 'forecast'
+lib/queries.ts                Cached read queries for pages and the read API
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
 drizzle/                      Migrations

@@ -23,7 +23,7 @@ import {
 } from '../sources/openMeteo';
 import { fetchDailyObservations } from '../sources/snotel';
 import { revalidateTag } from 'next/cache';
-import { FORECAST_TAG } from '../data/forecast';
+import { CONDITIONS_TAG, FORECAST_TAG } from '../queries';
 import { runBlend } from './blend';
 import { pruneRawHourly, rollupDaily } from './rollup';
 import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
@@ -180,12 +180,13 @@ export async function nws(): Promise<RunSummary[]> {
 // ---------------------------------------------------------------------------
 
 /**
- * Daily: SNOTEL values, then the rollup of raw hourly output into forecast_daily_by_model, then the
+ * Daily: SNOTEL values (then the "conditions" cache tag is expired), then the rollup of raw hourly output into forecast_daily_by_model, then the
  * prune of raw rows from runs fetched more than 48 h ago. The prune only runs if the rollup succeeded,
  * so raw rows are never deleted before they've been rolled up. TODO: avalanche danger.
  */
 export async function dailyObservations(): Promise<RunSummary[]> {
   const snotel = await ingestSnotel();
+  if (snotel.status === 'ok') revalidateTag(CONDITIONS_TAG, { expire: 0 });
   const rollup = await trackRun({ source: 'rollup-daily' }, async () => ({ rows: await rollupDaily() }));
   if (rollup.status !== 'ok') return [snotel, rollup];
   const prune = await trackRun({ source: 'prune-hourly' }, async () => ({ rows: await pruneRawHourly() }));
