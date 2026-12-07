@@ -1,0 +1,240 @@
+/**
+ * Blend one forecast point into blended_forecast rows. Pure: the caller loads the inputs.
+ *
+ * Per hour: each model's snow fraction from its snow level, weights by lead (weightsFor), blendSwe,
+ * and a Kuchera SLR from the weighted column T_max. Per period: hourly SWE and snow summed, P10/P90
+ * from the pooled ensemble's ratios over the same period.
+ */
+import type { ForecastModel } from '../sources/openMeteo';
+import { aggregate } from './aggregate';
+import { blendSwe, type BlendMember, type BlendWeights, type EnsembleSwe, snowPercentiles } from './blend';
+import { clamp, columnMaxTempC, snowFraction, snowLevelM } from './phase';
+import { kucheraSlr } from './slr';
+import { weightsFor } from './weights';
+
+const HOUR_S = 3600;
+const ENSEMBLE_WINDOW_S = 6 * HOUR_S;
+/** The blend reaches 10 days; hourly rows cover the first 72 h. */
+export const HORIZON_H = 240;
+export const HOURLY_ROWS_H = 72;
+/** Leads are capped just inside the last weight bucket (d8-10 ends at 240 h). */
+const MAX_LEAD_H = HORIZON_H - 0.001;
+export const PERIODS = [
+  ['24h', 24],
+  ['48h', 48],
+  ['72h', 72],
+  ['5d', 120],
+  ['10d', 240],
+] as const;
+export type Period = (typeof PERIODS)[number][0] | 'hourly';
+
+/** One model's hourly values at a point, from its latest run(s). Times are end-of-hour stamps (unix s). */
+export interface ModelSeries {
+  model: ForecastModel;
+  t: number[];
+  leadH: number[];
+  qpfMm: (number | null)[];
+  tempC: (number | null)[];
+  t700C: (number | null)[];
+  freezingLevelM: (number | null)[];
+}
+
+/** One ensemble's 6-hour SWE percentiles (mm); validStart is the window start (unix s). */
+export interface EnsembleWindow {
+  model: string;
+  validStart: number;
+  p10: number;
+  p50: number;
+  p90: number;
+  members: number;
+}
+
+export interface PointBlendInput {
+  elevM: number;
+  /** Top of the current hour (unix s). The first hour covered is startS..startS+1h. */
+  startS: number;
+  series: readonly ModelSeries[];
+  /** The resort's ensembles (mid point); their spread ratios apply to every band. */
+  ensemble: readonly EnsembleWindow[];
+  /** b_resort from verification; 1 until it exists. */
+  biasRatio?: number;
+  /** w_{m,L}; defaults to the starting weights. */
+  weightFor?: (model: ForecastModel, leadHours: number) => number;
+}
+
+export interface BlendedRow {
+  period: Period;
+  validStart: Date;
+  validEnd: Date;
+  snowP10Cm: number;
+  snowP50Cm: number;
+  snowP90Cm: number;
+  sweP50Mm: number;
+  snowLevelM: number | null;
+  confidence: number | null;
+}
+
+interface BlendedHour {
+  sweMm: number;
+  /** SWE × SLR, mm of snow (before the bias ratio). */
+  snowMm: number;
+  snowLevelM: number | null;
+}
+
+/** Blend every model at one hour; null when no weighted model has a value. */
+function blendHour(input: PointBlendInput, stamp: number, index: Map<ForecastModel, Map<number, number>>): BlendedHour | null {
+  const weightFor = input.weightFor ?? weightsFor;
+  const members: BlendMember[] = [];
+  const weights: BlendWeights = {};
+  let wSum = 0;
+  let slSum = 0;
+  let tW = 0;
+  let tSum = 0;
+
+  for (const s of input.series) {
+    const i = index.get(s.model)?.get(stamp);
+    if (i === undefined || s.qpfMm[i] === null) continue;
+    // The 10-day window ends up to a cycle past 240 h after an older run's init; those hours keep
+    // the last bucket's weight instead of dropping to 0.
+    const w = weightFor(s.model, Math.min(s.leadH[i], MAX_LEAD_H));
+    const sl = snowLevelM(input.elevM, s.freezingLevelM[i], s.tempC[i]);
+    if (!(w > 0) || sl === null) continue;
+    members.push({ model: s.model, qpfMm: s.qpfMm[i]!, snowFraction: snowFraction(input.elevM, sl) });
+    weights[s.model] = (weights[s.model] ?? 0) + w;
+    wSum += w;
+    slSum += w * sl;
+    const tMax = columnMaxTempC(input.elevM, s.tempC[i], s.t700C[i]);
+    if (tMax !== null) {
+      tW += w;
+      tSum += w * tMax;
+    }
+  }
+
+  const sweMm = blendSwe(members, weights);
+  if (sweMm === null) return null;
+  const slr = tW > 0 ? kucheraSlr(tSum / tW) : 0;
+  return { sweMm, snowMm: sweMm * slr, snowLevelM: wSum > 0 ? slSum / wSum : null };
+}
+
+/** Member-weighted mean of each ensemble's percentiles, per 6 h window. */
+export function poolEnsemble(windows: readonly EnsembleWindow[]): Map<number, EnsembleSwe> {
+  const acc = new Map<number, { n: number; p10: number; p50: number; p90: number }>();
+  for (const w of windows) {
+    if (!(w.members > 0)) continue;
+    const a = acc.get(w.validStart) ?? { n: 0, p10: 0, p50: 0, p90: 0 };
+    a.n += w.members;
+    a.p10 += w.members * w.p10;
+    a.p50 += w.members * w.p50;
+    a.p90 += w.members * w.p90;
+    acc.set(w.validStart, a);
+  }
+  return new Map([...acc].map(([t, a]) => [t, { p10: a.p10 / a.n, p50: a.p50 / a.n, p90: a.p90 / a.n }]));
+}
+
+/**
+ * Ensemble percentiles for a period, summing windows that overlap it by at least half. Summed
+ * percentiles assume the windows move together, so the period's spread is an upper bound (only
+ * percentiles are stored, not members).
+ */
+function ensembleForPeriod(pooled: Map<number, EnsembleSwe>, fromS: number, toS: number): EnsembleSwe | undefined {
+  const half = ENSEMBLE_WINDOW_S / 2;
+  let found = false;
+  const sum = { p10: 0, p50: 0, p90: 0 };
+  for (const [start, p] of pooled) {
+    if (start < fromS - half || start >= toS - half) continue;
+    found = true;
+    sum.p10 += p.p10;
+    sum.p50 += p.p50;
+    sum.p90 += p.p90;
+  }
+  return found ? sum : undefined;
+}
+
+/**
+ * Confidence 0–1 from the ensemble's relative spread: 1 − (P90 − P10) / (P90 + P10). 1 when the
+ * range is tight (or everything is dry), 0 when P10 is zero and P90 isn't. Null without an ensemble.
+ * ⚠️ Placeholder measure until the algorithm section defines one.
+ */
+export function confidenceFromRange(p10: number, p90: number, hasEnsemble: boolean): number | null {
+  if (!hasEnsemble) return null;
+  if (p90 <= 0) return 1;
+  return clamp(1 - (p90 - p10) / (p90 + p10), 0, 1);
+}
+
+const r2 = (x: number) => Math.round(x * 100) / 100;
+
+function toRow(
+  period: Period,
+  fromS: number,
+  toS: number,
+  sweMm: number,
+  snowMm: number,
+  snowLevel: number | null,
+  bias: number,
+  ens: EnsembleSwe | undefined,
+): BlendedRow {
+  // Effective SLR for the period; any value works when there's no SWE.
+  const slr = sweMm > 0 ? snowMm / sweMm : 0;
+  const p = snowPercentiles(sweMm, slr, bias, ens);
+  return {
+    period,
+    validStart: new Date(fromS * 1000),
+    validEnd: new Date(toS * 1000),
+    snowP10Cm: r2(p.p10Cm),
+    snowP50Cm: r2(p.p50Cm),
+    snowP90Cm: r2(p.p90Cm),
+    sweP50Mm: r2(sweMm),
+    snowLevelM: snowLevel === null ? null : Math.round(snowLevel),
+    confidence: (() => {
+      const c = confidenceFromRange(p.p10Cm, p.p90Cm, ens !== undefined);
+      return c === null ? null : r2(c);
+    })(),
+  };
+}
+
+/** SWE-weighted mean snow level (plain mean when dry), ignoring hours without one. */
+function periodSnowLevel(hours: readonly BlendedHour[]): number | null {
+  const withSl = hours.filter((h) => h.snowLevelM !== null);
+  if (withSl.length === 0) return null;
+  const swe = withSl.reduce((a, h) => a + h.sweMm, 0);
+  return swe > 0
+    ? withSl.reduce((a, h) => a + h.sweMm * h.snowLevelM!, 0) / swe
+    : withSl.reduce((a, h) => a + h.snowLevelM!, 0) / withSl.length;
+}
+
+/**
+ * Rows for one point: hourly for the first 72 h, then 24h/48h/72h/5d/10d totals starting at startS.
+ * Coverage runs from startS until the first hour no weighted model reaches; periods longer than that
+ * are left out rather than reported short.
+ */
+export function blendPoint(input: PointBlendInput): BlendedRow[] {
+  const index = new Map(input.series.map((s) => [s.model, new Map(s.t.map((t, i) => [t, i]))]));
+  const hours: BlendedHour[] = [];
+  for (let h = 1; h <= HORIZON_H; h++) {
+    const blended = blendHour(input, input.startS + h * HOUR_S, index);
+    if (!blended) break;
+    hours.push(blended);
+  }
+
+  const bias = input.biasRatio ?? 1;
+  const pooled = poolEnsemble(input.ensemble);
+  const rows: BlendedRow[] = [];
+
+  for (let i = 0; i < Math.min(HOURLY_ROWS_H, hours.length); i++) {
+    const fromS = input.startS + i * HOUR_S;
+    const window = pooled.get(Math.floor(fromS / ENSEMBLE_WINDOW_S) * ENSEMBLE_WINDOW_S);
+    const h = hours[i];
+    rows.push(toRow('hourly', fromS, fromS + HOUR_S, h.sweMm, h.snowMm, h.snowLevelM, bias, window));
+  }
+
+  const sweTotals = (n: number) => aggregate(hours.map((h) => h.sweMm), n)[0];
+  const snowTotals = (n: number) => aggregate(hours.map((h) => h.snowMm), n)[0];
+  for (const [period, n] of PERIODS) {
+    if (hours.length < n) continue;
+    const toS = input.startS + n * HOUR_S;
+    rows.push(
+      toRow(period, input.startS, toS, sweTotals(n), snowTotals(n), periodSnowLevel(hours.slice(0, n)), bias, ensembleForPeriod(pooled, input.startS, toS)),
+    );
+  }
+  return rows;
+}

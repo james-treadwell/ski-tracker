@@ -12,8 +12,8 @@ appear alongside as context.
 
 ## Where things stand
 
-_As of 2026-12-04._ The data pipeline is live and running on schedule. Nothing user-facing exists yet: the
-home page is still the Next.js starter, and the blend that would feed a UI hasn't been written.
+_As of 2026-12-07._ The data pipeline is live and running on schedule, and the blend writes `blended_forecast`
+every hour. Nothing user-facing exists yet: the home page is still the Next.js starter.
 
 | Piece | Status |
 |---|---|
@@ -24,7 +24,7 @@ home page is still the Next.js starter, and the blend that would feed a UI hasn'
 | SNOTEL daily observations | ✅ Ingested daily |
 | Daily rollup into `forecast_daily_by_model`, 48 h prune of raw rows | ✅ Runs daily with observations |
 | Verification (`/api/jobs/verify` → `model_skill`) | ⏳ Not built |
-| Blend (`blended_forecast`), re-run after each short-range ingest | ⏳ Not built |
+| Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly, using starting weights (placeholders) until verification exists |
 | UI | ⏳ Not built |
 | Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
 
@@ -46,7 +46,7 @@ SNOTEL ─────┘                                     observations, nws_
                                             ▼
                                   forecast_daily_by_model ──► verify ⏳ ──► model_skill
                                                                                │
-                                     blend ⏳ ◄────────────────────────────────┘
+                                     blend ◄───────────────────────────────────┘
                                        │
                                        ▼
                                 blended_forecast ──► UI ⏳
@@ -59,8 +59,10 @@ SNOTEL ─────┘                                     observations, nws_
    daily rows are kept long term.
 3. **Verify** _(next)_: score each model's daily forecasts against SNOTEL over a rolling 30 days, by lead time
    (`d1`, `d2-3`, `d4-7`, `d8-10`).
-4. **Blend** _(next)_: weight models by recent skill, apply the ensemble spread for the range, and write the
-   only table the UI reads.
+4. **Blend.** At the end of every short-range run: each model's latest run per point, weighted by lead time
+   (starting weights until verification exists), with snow fraction from the snow level and a Kuchera SLR,
+   for hourly rows (72 h) and 24h/48h/72h/5d/10d totals. P10/P90 come from the ensemble's spread. The job
+   then calls `revalidateTag('forecast', { expire: 0 })` so pages read the new numbers.
 
 ## Scheduled jobs
 
@@ -141,6 +143,9 @@ lib/sources/                  API clients: openMeteo.ts, nws.ts, snotel.ts (Zod-
 lib/jobs/run.ts               Auth, ingest_runs tracking, job response
 lib/jobs/ingest.ts            Job bodies
 lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
+lib/jobs/blend.ts             Blend loader and blended_forecast writer
+lib/blend/                    Blend math (pure, unit-tested)
+lib/data/                     Cached reads for pages, tagged 'forecast'
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
 drizzle/                      Migrations
@@ -199,7 +204,7 @@ detected no framework; without the pin, production serves only `public/` and eve
 
 1. `verify` job: score `forecast_daily_by_model` against SNOTEL by lead bucket into `model_skill`, then add it
    to `vercel.json`.
-2. Blend into `blended_forecast` and re-run it at the end of `short-range`.
+2. Replace the placeholder starting weights; per-period ensemble totals for tighter P10/P90.
 3. UI reading `blended_forecast`, with the NWS discussion beside it.
 4. Avalanche danger in the observations job; resort snow reports.
 5. Prune `ensemble_6h`.

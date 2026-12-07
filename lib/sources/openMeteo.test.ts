@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { aggregateEnsemble6h, fetchEnsemble, fetchForecast, percentile } from './openMeteo';
+import { aggregateEnsemble6h, fetchEnsemble, fetchEnsembleMany, fetchForecast, fetchForecastMany, percentile } from './openMeteo';
 
 const H = 3600;
 const T0 = Date.UTC(2026, 11, 3) / 1000; // 2026-12-03T00:00Z
@@ -9,6 +9,27 @@ function mockFetch(body: unknown, status = 200) {
   const fn = vi.fn<(url: string) => Promise<Response>>(async () => new Response(JSON.stringify(body), { status }));
   vi.stubGlobal('fetch', fn);
   return fn;
+}
+
+/** Queue responses in order; each entry is [body, status, headers?]. */
+function mockFetchSequence(...responses: [unknown, number, Record<string, string>?][]) {
+  const fn = vi.fn<(url: string) => Promise<Response>>();
+  for (const [b, status, headers] of responses) {
+    fn.mockResolvedValueOnce(new Response(JSON.stringify(b), { status, headers }));
+  }
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
+/** Make retry backoff instant and record the requested delays. */
+function instantSleep() {
+  const delays: number[] = [];
+  vi.stubGlobal('setTimeout', (fn: () => void, ms: number) => {
+    delays.push(ms);
+    fn();
+    return 0;
+  });
+  return delays;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -150,5 +171,94 @@ describe('fetchEnsemble', () => {
       sweP90: 6,
       members: 5,
     });
+  });
+});
+
+describe('multi-location requests', () => {
+  const time = [T0, T0 + H];
+  const vars = ['precipitation', 'snowfall', 'temperature_2m', 'temperature_850hPa', 'temperature_700hPa', 'freezing_level_height'];
+  const loc = (elevation: number, temp: number, locationId?: number) => ({
+    latitude: 39.64,
+    longitude: -106.37,
+    elevation,
+    ...(locationId !== undefined && { location_id: locationId }),
+    hourly_units: Object.fromEntries(vars.map((v) => [v, v === 'precipitation' ? 'mm' : v === 'snowfall' ? 'cm' : v === 'freezing_level_height' ? 'm' : '°C'])),
+    hourly: { time, ...Object.fromEntries(vars.map((v) => [v, time.map(() => (v === 'temperature_2m' ? temp : 1))])) },
+  });
+  const pts = [
+    { lat: 39.64, lon: -106.37, elevM: 2475 },
+    { lat: 39.64, lon: -106.37, elevM: 3001 },
+    { lat: 39.64, lon: -106.37, elevM: 3527 },
+  ];
+
+  it('sends all points in one request and maps results back by location_id', async () => {
+    // Deliberately out of order: the first element has no location_id (index 0).
+    const fetch = mockFetchSequence([[loc(2475, -2), loc(3527, -12, 2), loc(3001, -7, 1)], 200]);
+    const res = await fetchForecastMany(pts, ['gfs'], { forecastDays: 10 });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const params = new URL(fetch.mock.calls[0][0]).searchParams;
+    expect(params.get('latitude')).toBe('39.64,39.64,39.64');
+    expect(params.get('elevation')).toBe('2475,3001,3527');
+    expect(res.map((r) => r.elevationM)).toEqual([2475, 3001, 3527]);
+    expect(res.map((r) => r.byModel.gfs[0].tempC)).toEqual([-2, -7, -12]);
+    expect(res.every((r) => r.callWeight === 1)).toBe(true);
+  });
+
+  it('rejects a response with the wrong number of locations', async () => {
+    mockFetchSequence([[loc(2475, -2), loc(3001, -7, 1)], 200]);
+    await expect(fetchForecastMany(pts, ['gfs'])).rejects.toThrow('returned 2 locations, expected 3');
+  });
+
+  it('fetches ensembles for all points in one request per model', async () => {
+    const ens = (locationId?: number) => ({
+      latitude: 0,
+      longitude: 0,
+      elevation: 3001,
+      ...(locationId !== undefined && { location_id: locationId }),
+      hourly_units: { precipitation: 'mm' },
+      hourly: { time: Array.from({ length: 7 }, (_, i) => T0 + i * H), precipitation: Array(7).fill(locationId ?? 0) },
+    });
+    const fetch = mockFetchSequence([[ens(), ens(1)], 200], [[ens(), ens(1)], 200]);
+    const res = await fetchEnsembleMany(pts.slice(0, 2), ['gefs', 'geps']);
+    expect(fetch).toHaveBeenCalledTimes(2); // one per model, not per point
+    expect(res[1].byModel.gefs[0].sweP50).toBe(6);
+    expect(res[0].byModel.geps[0].sweP50).toBe(0);
+  });
+});
+
+describe('retries', () => {
+  const ok = {
+    latitude: 0,
+    longitude: 0,
+    elevation: 3001,
+    hourly_units: { precipitation: 'mm' },
+    hourly: { time: [T0], precipitation: [0] },
+  };
+  const busy = { error: true, reason: 'Too many concurrent requests' };
+
+  it('backs off on 429 and succeeds once Open-Meteo frees up', async () => {
+    const delays = instantSleep();
+    const fetch = mockFetchSequence([busy, 429], [busy, 429], [ok, 200]);
+    await fetchEnsemble(point, ['gefs']);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(delays).toHaveLength(2);
+    expect(delays[0]).toBeGreaterThanOrEqual(2000);
+    expect(delays[1]).toBeGreaterThanOrEqual(4000);
+  });
+
+  it('honours Retry-After', async () => {
+    const delays = instantSleep();
+    mockFetchSequence([busy, 429, { 'retry-after': '7' }], [ok, 200]);
+    await fetchEnsemble(point, ['gefs']);
+    expect(delays).toEqual([7000]);
+  });
+
+  it('gives up once about 30 s of backoff is used', async () => {
+    const delays = instantSleep();
+    const fetch = mockFetchSequence(...Array.from({ length: 10 }, () => [busy, 429] as [unknown, number]));
+    await expect(fetchEnsemble(point, ['gefs'])).rejects.toThrow(/429: Too many concurrent requests \(gave up after \d attempts\)/);
+    expect(delays.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(30_000);
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 });
