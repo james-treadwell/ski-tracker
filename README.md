@@ -13,7 +13,7 @@ appear alongside as context.
 ## Where things stand
 
 _As of 2026-12-07._ The data pipeline is live and running on schedule, and the blend writes `blended_forecast`
-every hour. Nothing user-facing exists yet: the home page is still the Next.js starter.
+every hour. The home page ranks resorts by expected 72 h snow; resort pages don't exist yet.
 
 | Piece | Status |
 |---|---|
@@ -26,7 +26,8 @@ every hour. Nothing user-facing exists yet: the home page is still the Next.js s
 | Verification (`/api/jobs/verify` → `model_skill`) | ⏳ Not built |
 | Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly, using starting weights (placeholders) until verification exists |
 | Read API (`/api/resorts/…`) | ✅ Cached, refreshed by the jobs |
-| UI | ⏳ Not built |
+| Home page: resorts ranked by 72 h snow, range, Powder badge | ✅ |
+| Resort pages | ⏳ Not built |
 | Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
 
 Known gaps:
@@ -50,7 +51,7 @@ SNOTEL ─────┘                                     observations, nws_
                                      blend ◄───────────────────────────────────┘
                                        │
                                        ▼
-                                blended_forecast ──► UI ⏳
+                                blended_forecast ──► home page
 ```
 
 1. **Ingest.** Scheduled routes fetch each source and store raw output. Every run writes one `ingest_runs` row
@@ -166,6 +167,8 @@ lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
 lib/jobs/blend.ts             Blend loader and blended_forecast writer
 lib/blend/                    Blend math (pure, unit-tested)
 lib/queries.ts                Cached read queries for pages and the read API
+lib/format.ts                 Display units and text (cm → in, m → ft, "likely 8 in (5–12)")
+components/ui/                shadcn/ui components (base-nova)
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
 drizzle/                      Migrations
@@ -225,7 +228,7 @@ detected no framework; without the pin, production serves only `public/` and eve
 1. `verify` job: score `forecast_daily_by_model` against SNOTEL by lead bucket into `model_skill`, then add it
    to `vercel.json`.
 2. Replace the placeholder starting weights; per-period ensemble totals for tighter P10/P90.
-3. UI reading `blended_forecast`, with the NWS discussion beside it.
+3. Resort pages (hourly chart, bands, model breakdown) with the NWS discussion beside them.
 4. Avalanche danger in the observations job; resort snow reports.
 5. Prune `ensemble_6h`.
 
