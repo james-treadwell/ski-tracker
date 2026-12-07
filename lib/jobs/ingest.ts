@@ -23,7 +23,7 @@ import {
 } from '../sources/openMeteo';
 import { fetchDailyObservations } from '../sources/snotel';
 import { revalidateTag } from 'next/cache';
-import { CONDITIONS_TAG, FORECAST_TAG } from '../queries';
+import { CONDITIONS_TAG, FORECAST_TAG, NWS_TAG } from '../queries';
 import { runBlend } from './blend';
 import { pruneRawHourly, rollupDaily } from './rollup';
 import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
@@ -171,8 +171,11 @@ async function ingestNwsDiscussions(): Promise<RunSummary> {
   });
 }
 
+/** Gridpoint snowfall and AFDs; the "nws" cache tag is expired when new discussions are stored. */
 export async function nws(): Promise<RunSummary[]> {
-  return Promise.all([ingestNwsGridpoints(), ingestNwsDiscussions()]);
+  const runs = await Promise.all([ingestNwsGridpoints(), ingestNwsDiscussions()]);
+  if (runs[1].status === 'ok' && runs[1].rows > 0) revalidateTag(NWS_TAG, { expire: 0 });
+  return runs;
 }
 
 // ---------------------------------------------------------------------------

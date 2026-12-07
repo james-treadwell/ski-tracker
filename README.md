@@ -13,7 +13,7 @@ appear alongside as context.
 ## Where things stand
 
 _As of 2026-12-07._ The data pipeline is live and running on schedule, and the blend writes `blended_forecast`
-every hour. The home page ranks resorts by expected 72 h snow; resort pages don't exist yet.
+every hour. The home page ranks resorts by expected 72 h snow, and each resort has its own forecast page.
 
 | Piece | Status |
 |---|---|
@@ -27,7 +27,7 @@ every hour. The home page ranks resorts by expected 72 h snow; resort pages don'
 | Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly, using starting weights (placeholders) until verification exists |
 | Read API (`/api/resorts/…`) | ✅ Cached, refreshed by the jobs |
 | Home page: resorts ranked by 72 h snow, range, Powder badge | ✅ |
-| Resort pages | ⏳ Not built |
+| Resort pages: totals, hourly chart, bands, model comparison, NWS discussion, SNOTEL | ✅ |
 | Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
 
 Known gaps:
@@ -169,6 +169,8 @@ lib/blend/                    Blend math (pure, unit-tested)
 lib/queries.ts                Cached read queries for pages and the read API
 lib/format.ts                 Display units and text (cm → in, m → ft, "likely 8 in (5–12)")
 components/ui/                shadcn/ui components (base-nova)
+components/hourly-snow-chart.tsx  Recharts snowfall + snow level chart (client component)
+app/resorts/[slug]/           Resort page (prerendered for every resort)
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
 drizzle/                      Migrations
@@ -228,9 +230,8 @@ detected no framework; without the pin, production serves only `public/` and eve
 1. `verify` job: score `forecast_daily_by_model` against SNOTEL by lead bucket into `model_skill`, then add it
    to `vercel.json`.
 2. Replace the placeholder starting weights; per-period ensemble totals for tighter P10/P90.
-3. Resort pages (hourly chart, bands, model breakdown) with the NWS discussion beside them.
-4. Avalanche danger in the observations job; resort snow reports.
-5. Prune `ensemble_6h`.
+3. Avalanche danger in the observations job; resort snow reports.
+4. Prune `ensemble_6h`.
 
 ## Contributing
 

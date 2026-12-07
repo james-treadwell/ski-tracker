@@ -5,6 +5,7 @@
  * Every query is cached ('use cache') and tagged. Jobs expire the tags when the data changes:
  *   - "forecast": short-range, after each blend (hourly)
  *   - "conditions": observations, after SNOTEL (daily)
+ *   - "nws": nws, after the forecast discussions (every 3 h)
  * cacheLife is only a backstop in case a revalidation is missed.
  */
 import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
@@ -17,6 +18,7 @@ import {
   blendedForecast,
   forecastPoints,
   modelSkill,
+  nwsDiscussions,
   observations,
   resortReports,
   resorts,
@@ -27,6 +29,7 @@ import { currentHourS, loadEnsemble, loadSeries } from './jobs/blend';
 
 export const FORECAST_TAG = 'forecast';
 export const CONDITIONS_TAG = 'conditions';
+export const NWS_TAG = 'nws';
 
 /** Days of SNOTEL history returned by getResortConditions. */
 const CONDITIONS_DAYS = 14;
@@ -64,7 +67,7 @@ const periodColumns = {
 
 async function resortBySlug(slug: string) {
   const [resort] = await db
-    .select({ id: resorts.id, avyCenterId: resorts.avyCenterId, info: resortInfo })
+    .select({ id: resorts.id, avyCenterId: resorts.avyCenterId, nwsOffice: resorts.nwsOffice, info: resortInfo })
     .from(resorts)
     .where(eq(resorts.slug, slug))
     .limit(1);
@@ -359,4 +362,33 @@ export async function getResortConditions(slug: string) {
     reports,
     avalanche: { centerId: resort.avyCenterId, zones: avalanche },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Resort page
+// ---------------------------------------------------------------------------
+
+/** Every resort slug, for generateStaticParams. */
+export async function getResortSlugs() {
+  'use cache';
+  cacheTag(FORECAST_TAG);
+  cacheLife('hours');
+  return db.select({ slug: resorts.slug }).from(resorts).orderBy(asc(resorts.slug));
+}
+
+/** The latest Area Forecast Discussion from the resort's NWS office, or null if there is none. */
+export async function getResortDiscussion(slug: string) {
+  'use cache';
+  cacheTag(NWS_TAG);
+  cacheLife('hours');
+
+  const resort = await resortBySlug(slug);
+  if (!resort?.nwsOffice) return null;
+  const [afd] = await db
+    .select({ productId: nwsDiscussions.productId, office: nwsDiscussions.office, issuedAt: nwsDiscussions.issuedAt, text: nwsDiscussions.text })
+    .from(nwsDiscussions)
+    .where(eq(nwsDiscussions.office, resort.nwsOffice))
+    .orderBy(desc(nwsDiscussions.issuedAt))
+    .limit(1);
+  return afd ?? null;
 }

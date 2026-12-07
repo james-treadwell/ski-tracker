@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Snowflake } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -49,13 +50,21 @@ export default async function Home() {
         <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {resorts.map((resort, i) => (
             <li key={resort.slug} className="contents">
-              <Card>
+              <Card className="relative transition-shadow hover:ring-foreground/25 has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring">
                 <CardHeader>
                   <CardDescription className="tabular-nums">
                     #{i + 1} ·{" "}
                     {formatFeetRange(resort.baseElevM, resort.summitElevM)}
                   </CardDescription>
-                  <CardTitle className="text-lg">{resort.name}</CardTitle>
+                  <CardTitle className="text-lg">
+                    {/* The link covers the whole card. */}
+                    <Link
+                      href={`/resorts/${resort.slug}`}
+                      className="outline-none after:absolute after:inset-0"
+                    >
+                      {resort.name}
+                    </Link>
+                  </CardTitle>
                   {resort.powder && (
                     <CardAction>
                       <Badge>
