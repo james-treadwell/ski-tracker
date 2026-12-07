@@ -17,16 +17,19 @@ import {
   type EnsembleModel,
   type ForecastModel,
   type Horizon,
-  fetchEnsemble,
-  fetchForecast,
+  fetchEnsembleMany,
+  fetchForecastMany,
   fetchModelInitTime,
 } from '../sources/openMeteo';
 import { fetchDailyObservations } from '../sources/snotel';
 import { pruneRawHourly, rollupDaily } from './rollup';
 import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
 
-/** Concurrent upstream requests per model; Open-Meteo's free tier allows 600 calls/min. */
-const POINT_CONCURRENCY = 6;
+/**
+ * Model runs fetching from Open-Meteo at once within a job. Each run is a single batched request for
+ * all its points; Open-Meteo answers bursts of parallel requests with "429: Too many concurrent requests".
+ */
+const MODEL_CONCURRENCY = 2;
 /** forecast_hourly has 12 columns; 2,000 rows = 24k bind parameters per insert. */
 const INSERT_CHUNK = 2000;
 const DISCUSSIONS_KEPT = 5;
@@ -46,12 +49,11 @@ async function ingestForecastModel(model: ForecastModel, horizon: Horizon): Prom
   const initTime = await fetchModelInitTime(model);
   return trackRun({ source: 'open-meteo', model, initTime }, async ({ runId, addCalls }) => {
     const points = await allPoints();
-    const perPoint = await mapLimit(points, POINT_CONCURRENCY, async (p) => {
-      const res = await fetchForecast(p, [model], horizon);
+    const results = await fetchForecastMany(points, [model], horizon);
+    const rows = results.flatMap((res, i) => {
       addCalls(res.callWeight);
-      return res.byModel[model].map((h) => ({ runId, pointId: p.id, ...h }));
+      return res.byModel[model].map((h) => ({ runId, pointId: points[i].id, ...h }));
     });
-    const rows = perPoint.flat();
     await insertChunked(rows, INSERT_CHUNK, (chunk) => db.insert(forecastHourly).values(chunk));
     return { rows: rows.length };
   });
@@ -59,15 +61,20 @@ async function ingestForecastModel(model: ForecastModel, horizon: Horizon): Prom
 
 /** Hourly: HRRR and NBM for the next 48 h at every point. TODO: re-run the blend once it exists. */
 export async function shortRange(): Promise<RunSummary[]> {
-  return Promise.all([ingestForecastModel('hrrr', { forecastHours: 48 }), ingestForecastModel('nbm', { forecastHours: 48 })]);
+  const models = ['hrrr', 'nbm'] as const;
+  return mapLimit(models, MODEL_CONCURRENCY, (m) => ingestForecastModel(m, { forecastHours: 48 }));
 }
 
 /** Every 6 h: GFS, ECMWF IFS, ICON and GEM to 10 days, plus NBM to 11 days. */
 export async function globalModels(): Promise<RunSummary[]> {
-  return Promise.all([
-    ...(['gfs', 'ecmwf', 'icon', 'gem'] as const).map((m) => ingestForecastModel(m, { forecastDays: 10 })),
-    ingestForecastModel('nbm', { forecastDays: 11 }),
-  ]);
+  const runs: [ForecastModel, Horizon][] = [
+    ['gfs', { forecastDays: 10 }],
+    ['ecmwf', { forecastDays: 10 }],
+    ['icon', { forecastDays: 10 }],
+    ['gem', { forecastDays: 10 }],
+    ['nbm', { forecastDays: 11 }],
+  ];
+  return mapLimit(runs, MODEL_CONCURRENCY, ([m, h]) => ingestForecastModel(m, h));
 }
 
 // ---------------------------------------------------------------------------
@@ -78,12 +85,12 @@ async function ingestEnsembleModel(model: EnsembleModel): Promise<RunSummary> {
   const initTime = await fetchModelInitTime(model);
   return trackRun({ source: 'open-meteo-ensemble', model, initTime }, async ({ runId, addCalls }) => {
     // Mid-mountain point only; the blend applies the ensemble spread ratio to the other bands.
-    const perPoint = await mapLimit(await midPoints(), POINT_CONCURRENCY, async (p) => {
-      const res = await fetchEnsemble(p, [model], { forecastDays: ENSEMBLE_DAYS });
+    const points = await midPoints();
+    const results = await fetchEnsembleMany(points, [model], { forecastDays: ENSEMBLE_DAYS });
+    const rows = results.flatMap((res, i) => {
       addCalls(res.callWeight);
-      return res.byModel[model].map((w) => ({ runId, pointId: p.id, model, ...w }));
+      return res.byModel[model].map((w) => ({ runId, pointId: points[i].id, model, ...w }));
     });
-    const rows = perPoint.flat();
     await insertChunked(rows, INSERT_CHUNK, (chunk) => db.insert(ensemble6h).values(chunk));
     return { rows: rows.length };
   });
@@ -91,7 +98,7 @@ async function ingestEnsembleModel(model: EnsembleModel): Promise<RunSummary> {
 
 /** Every 6 h: ECMWF, GFS and GEM ensemble SWE percentiles at one point per resort. */
 export async function ensemble(): Promise<RunSummary[]> {
-  return Promise.all((['ecmwf_ens', 'gefs', 'geps'] as const).map(ingestEnsembleModel));
+  return mapLimit(['ecmwf_ens', 'gefs', 'geps'] as const, MODEL_CONCURRENCY, ingestEnsembleModel);
 }
 
 // ---------------------------------------------------------------------------

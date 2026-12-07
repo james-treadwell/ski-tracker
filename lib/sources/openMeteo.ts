@@ -135,23 +135,71 @@ const UNSUPPORTED = 'undefined';
 // HTTP
 // ---------------------------------------------------------------------------
 
-async function getJson(url: string, attempts = 3): Promise<unknown> {
-  let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
+/** Total time spent waiting between retries; keeps a job inside its 60 s maxDuration. */
+const RETRY_BUDGET_MS = 30_000;
+/** Open-Meteo accepts comma-separated coordinates; ~25 URL characters per location. */
+const MAX_LOCATIONS_PER_REQUEST = 100;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * GET with retries on 429 and 5xx: exponential backoff (2, 4, 8, 16 s) plus jitter, or the server's
+ * Retry-After, until RETRY_BUDGET_MS of waiting is used. Open-Meteo answers busy periods (around
+ * 00Z/12Z and on the hour) with "429: Too many concurrent requests", which clears within seconds.
+ */
+async function getJson(url: string): Promise<unknown> {
+  let waited = 0;
+  for (let attempt = 1; ; attempt++) {
+    let err: Error;
+    let retryAfterMs: number | null = null;
+    let res: Response | null = null;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    } catch (e) {
+      err = e instanceof Error ? e : new Error(String(e)); // network error or timeout: retry
+    }
+    if (res) {
       const body: unknown = await res.json().catch(() => null);
       if (res.ok) return body;
       const apiErr = ErrorResponse.safeParse(body);
-      lastErr = new Error(`Open-Meteo ${res.status}: ${apiErr.success ? apiErr.data.reason : res.statusText}`);
-      if (res.status < 500 && res.status !== 429) break; // bad request: retrying won't help
-    } catch (err) {
-      lastErr = err;
+      err = new Error(`Open-Meteo ${res.status}: ${apiErr.success ? apiErr.data.reason : res.statusText}`);
+      if (res.status < 500 && res.status !== 429) throw err; // bad request: retrying won't help
+      const ra = Number(res.headers.get('retry-after'));
+      if (Number.isFinite(ra) && ra > 0) retryAfterMs = ra * 1000;
     }
-    if (i < attempts - 1) await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+    const delay = retryAfterMs ?? Math.min(16_000, 1_000 * 2 ** attempt) + Math.random() * 1_000;
+    if (waited + delay > RETRY_BUDGET_MS) throw new Error(`${err!.message} (gave up after ${attempt} attempts)`);
+    waited += delay;
+    await sleep(delay);
   }
-  throw lastErr;
 }
+
+const LocationMeta = z.object({ location_id: z.number().int().nonnegative().optional() });
+
+/**
+ * Fetch one request's worth of locations. A single location comes back as an object, several as an
+ * array; each element after the first carries location_id (its index in the request). Returns the
+ * parsed elements in request order.
+ */
+async function getLocations<T>(url: string, count: number, schema: z.ZodType<T>): Promise<T[]> {
+  const body = await getJson(url);
+  const items: unknown[] = Array.isArray(body) ? body : [body];
+  if (items.length !== count) throw new Error(`Open-Meteo returned ${items.length} locations, expected ${count}`);
+  const ordered = new Array<unknown>(count);
+  items.forEach((item, i) => {
+    const id = LocationMeta.parse(item).location_id ?? i;
+    if (id >= count || ordered[id] !== undefined) throw new Error(`Open-Meteo returned bad location_id ${id}`);
+    ordered[id] = item;
+  });
+  return ordered.map((item, i) => {
+    const r = schema.safeParse(item);
+    if (!r.success) throw new Error(`Open-Meteo location ${i}: ${z.prettifyError(r.error)}`);
+    return r.data;
+  });
+}
+
+const chunk = <T>(xs: readonly T[], n: number): T[][] =>
+  Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
 /** How far ahead to fetch: whole UTC days from today 00Z, or hours from the current hour. */
 export type Horizon = { forecastDays?: number; forecastHours?: number };
@@ -160,11 +208,11 @@ function horizonDays({ forecastDays = 16, forecastHours }: Horizon): number {
   return forecastHours !== undefined ? forecastHours / 24 : forecastDays;
 }
 
-function baseParams(point: ForecastPoint, horizon: Horizon) {
+function baseParams(points: readonly ForecastPoint[], horizon: Horizon) {
   const params = new URLSearchParams({
-    latitude: String(point.lat),
-    longitude: String(point.lon),
-    elevation: String(point.elevM),
+    latitude: points.map((p) => p.lat).join(','),
+    longitude: points.map((p) => p.lon).join(','),
+    elevation: points.map((p) => p.elevM).join(','),
     timezone: 'UTC',
     timeformat: 'unixtime',
   });
@@ -212,7 +260,20 @@ export async function fetchForecast(
   models: readonly ForecastModel[] = ALL_FORECAST_MODELS,
   horizon: Horizon = {},
 ): Promise<ForecastResult> {
+  return (await fetchForecastMany([point], models, horizon))[0];
+}
+
+/**
+ * Forecasts for many points, up to 100 per request (one request instead of one per point). Results
+ * are in the same order as `points`; each carries its own share of the call weight.
+ */
+export async function fetchForecastMany(
+  points: readonly ForecastPoint[],
+  models: readonly ForecastModel[] = ALL_FORECAST_MODELS,
+  horizon: Horizon = {},
+): Promise<ForecastResult[]> {
   if (models.length === 0) throw new Error('fetchForecast: no models requested');
+  if (points.length === 0) return [];
   const ids = models.map((m) => FORECAST_MODELS[m]);
   // A single-model response has no suffix.
   const key = (v: string, id: string) => (ids.length === 1 ? v : `${v}_${id}`);
@@ -226,12 +287,26 @@ export async function fetchForecast(
     }
   }
 
-  const params = baseParams(point, horizon);
-  params.set('hourly', Object.values(FORECAST_VARS).map((v) => v.name).join(','));
-  params.set('models', ids.join(','));
-  const json = hourlyResponseSchema(keys, units).parse(await getJson(`${FORECAST_URL}?${params}`));
-  const hourly = json.hourly as unknown as Record<string, (number | null)[]> & { time: number[] };
+  const schema = hourlyResponseSchema(keys, units);
+  const parsed = [];
+  for (const batch of chunk(points, MAX_LOCATIONS_PER_REQUEST)) {
+    const params = baseParams(batch, horizon);
+    params.set('hourly', Object.values(FORECAST_VARS).map((v) => v.name).join(','));
+    params.set('models', ids.join(','));
+    parsed.push(...(await getLocations(`${FORECAST_URL}?${params}`, batch.length, schema)));
+  }
+  const weight = estimateCallWeight(keys.length, horizonDays(horizon));
+  return parsed.map((json) => toForecastResult(json, models, ids, key, weight));
+}
 
+function toForecastResult(
+  json: { elevation: number; hourly: unknown },
+  models: readonly ForecastModel[],
+  ids: string[],
+  key: (v: string, id: string) => string,
+  callWeight: number,
+): ForecastResult {
+  const hourly = json.hourly as Record<string, (number | null)[]> & { time: number[] };
   const byModel = {} as Record<ForecastModel, HourlyForecast[]>;
   models.forEach((model, mi) => {
     const id = ids[mi];
@@ -249,11 +324,7 @@ export async function fetchForecast(
     byModel[model] = rows;
   });
 
-  return {
-    byModel,
-    elevationM: json.elevation,
-    callWeight: estimateCallWeight(keys.length, horizonDays(horizon)),
-  };
+  return { byModel, elevationM: json.elevation, callWeight };
 }
 
 // ---------------------------------------------------------------------------
@@ -356,22 +427,37 @@ export async function fetchEnsemble(
   models: readonly EnsembleModel[] = ALL_ENSEMBLE_MODELS,
   horizon: Horizon = {},
 ): Promise<EnsembleResult> {
-  const results = await Promise.all(
-    models.map(async (model) => {
-      const params = baseParams(point, horizon);
+  return (await fetchEnsembleMany([point], models, horizon))[0];
+}
+
+/**
+ * Ensemble percentiles for many points: one request per model per 100 points (models one after
+ * another, since multi-model ensemble responses rename series). Results follow `points` order.
+ */
+export async function fetchEnsembleMany(
+  points: readonly ForecastPoint[],
+  models: readonly EnsembleModel[] = ALL_ENSEMBLE_MODELS,
+  horizon: Horizon = {},
+): Promise<EnsembleResult[]> {
+  const out: EnsembleResult[] = points.map(() => ({ byModel: {} as Record<EnsembleModel, Ensemble6h[]>, callWeight: 0 }));
+  for (const model of models) {
+    let offset = 0;
+    for (const batch of chunk(points, MAX_LOCATIONS_PER_REQUEST)) {
+      const params = baseParams(batch, horizon);
       params.set('hourly', 'precipitation');
       params.set('models', ENSEMBLE_MODELS[model]);
-      const { hourly } = EnsembleResponse.parse(await getJson(`${ENSEMBLE_URL}?${params}`));
-      const members = Object.entries(hourly)
-        .filter(([k]) => k !== 'time')
-        .map(([, v]) => v as (number | null)[]);
-      // Open-Meteo bills every member series as a variable (a 51-member request ≈ 5 calls).
-      const weight = estimateCallWeight(members.length, horizonDays(horizon));
-      return { model, windows: aggregateEnsemble6h(hourly.time, members), weight };
-    }),
-  );
-  return {
-    byModel: Object.fromEntries(results.map((r) => [r.model, r.windows])) as Record<EnsembleModel, Ensemble6h[]>,
-    callWeight: results.reduce((a, r) => a + r.weight, 0),
-  };
+      const locations = await getLocations(`${ENSEMBLE_URL}?${params}`, batch.length, EnsembleResponse);
+      locations.forEach(({ hourly }, i) => {
+        const members = Object.entries(hourly)
+          .filter(([k]) => k !== 'time')
+          .map(([, v]) => v as (number | null)[]);
+        const r = out[offset + i];
+        r.byModel[model] = aggregateEnsemble6h(hourly.time, members);
+        // Open-Meteo bills every member series as a variable (a 51-member request ≈ 5 calls).
+        r.callWeight += estimateCallWeight(members.length, horizonDays(horizon));
+      });
+      offset += batch.length;
+    }
+  }
+  return out;
 }
