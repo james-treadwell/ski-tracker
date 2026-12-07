@@ -1,46 +1,84 @@
 import { describe, expect, it } from 'vitest';
-import { afdExcerpt, confidenceLevel, formatFeet, formatFeetRange, formatInches, formatRangeIn, formatSnowRange, parseAfd } from './format';
+import {
+  afdExcerpt,
+  confidenceLevel,
+  formatDistance,
+  formatElevation,
+  formatElevationRange,
+  formatPrecip,
+  formatSnow,
+  formatSnowChange,
+  formatSnowRange,
+  formatSnowSpan,
+  formatSnowTenths,
+  formatTempRange,
+  parseAfd,
+} from './format';
 
 const inCm = (inches: number) => inches * 2.54;
 
 describe('formatSnowRange', () => {
   it('shows P50 with the P10–P90 range in whole inches', () => {
-    expect(formatSnowRange({ p10Cm: inCm(5), p50Cm: inCm(8), p90Cm: inCm(12) })).toBe('likely 8 in (5–12)');
+    expect(formatSnowRange({ p10Cm: inCm(5), p50Cm: inCm(8), p90Cm: inCm(12) }, 'us')).toBe('likely 8 in (5–12)');
+  });
+
+  it('shows whole centimetres in metric', () => {
+    expect(formatSnowRange({ p10Cm: 12.7, p50Cm: 20.3, p90Cm: 30.5 }, 'metric')).toBe('likely 20 cm (13–31)');
   });
 
   it('drops the range when it rounds to P50 (no ensemble)', () => {
-    expect(formatSnowRange({ p10Cm: inCm(8.2), p50Cm: inCm(8), p90Cm: inCm(7.9) })).toBe('likely 8 in');
+    expect(formatSnowRange({ p10Cm: inCm(8.2), p50Cm: inCm(8), p90Cm: inCm(7.9) }, 'us')).toBe('likely 8 in');
   });
 
   it('reads a trace as "< 1 in", keeping a range that reaches an inch or more', () => {
-    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0.5, p90Cm: inCm(3) })).toBe('likely < 1 in (0–3)');
-    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0, p90Cm: inCm(2) })).toBe('likely < 1 in (0–2)');
+    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0.5, p90Cm: inCm(3) }, 'us')).toBe('likely < 1 in (0–3)');
+    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0, p90Cm: inCm(2) }, 'us')).toBe('likely < 1 in (0–2)');
+    // The same trace is a whole centimetre in metric.
+    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0.5, p90Cm: 1.2 }, 'metric')).toBe('likely 1 cm (0–1)');
   });
 
   it('says none expected when everything is dry', () => {
-    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0, p90Cm: 0 })).toBe('none expected');
-    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0, p90Cm: 0.5 })).toBe('none expected');
+    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0, p90Cm: 0 }, 'us')).toBe('none expected');
+    expect(formatSnowRange({ p10Cm: 0, p50Cm: 0, p90Cm: 0.5 }, 'us')).toBe('none expected');
   });
 });
 
-describe('formatInches / formatFeet', () => {
-  it('rounds to whole units', () => {
-    expect(formatInches(inCm(6))).toBe('6 in');
-    expect(formatInches(0.3)).toBe('< 1 in');
-    expect(formatInches(0)).toBe('0 in');
-    expect(formatFeet(3978)).toBe('13,051 ft');
-    expect(formatFeetRange(3286, 3978)).toBe('10,781–13,051 ft');
+describe('unit formatters', () => {
+  it('formats snow, spans and changes in either unit', () => {
+    expect(formatSnow(inCm(6), 'us')).toBe('6 in');
+    expect(formatSnow(15.24, 'metric')).toBe('15 cm');
+    expect(formatSnow(0.3, 'us')).toBe('< 1 in');
+    expect(formatSnow(0, 'metric')).toBe('0 cm');
+    expect(formatSnowSpan(inCm(5), inCm(12), 'us')).toBe('5–12 in');
+    expect(formatSnowSpan(inCm(5.1), inCm(4.9), 'us')).toBeNull();
+    expect(formatSnowChange(inCm(2), 'us')).toBe('+2 in');
+    expect(formatSnowChange(-2.6, 'metric')).toBe('−3 cm');
+    expect(formatSnowChange(0.2, 'us')).toBe('0 in');
+    expect(formatSnowTenths(0.5, 'us')).toBe('0.2 in');
+    expect(formatSnowTenths(0.1, 'us')).toBe('< 0.1 in');
+    expect(formatSnowTenths(0.5, 'metric')).toBe('0.5 cm');
+  });
+
+  it('formats elevation, temperature, precipitation and distance', () => {
+    expect(formatElevation(3978, 'us')).toBe('13,051 ft');
+    expect(formatElevation(3978, 'metric')).toBe('3,978 m');
+    expect(formatElevationRange(3286, 3978, 'us')).toBe('10,781–13,051 ft');
+    expect(formatElevationRange(3286, 3978, 'metric')).toBe('3,286–3,978 m');
+    expect(formatTempRange(-10.4, -5.2, 'us')).toBe('13° / 23°F');
+    expect(formatTempRange(-10.4, -5.2, 'metric')).toBe('-10° / -5°C');
+    expect(formatPrecip(5.08, 'us')).toBe('0.20 in');
+    expect(formatPrecip(5.08, 'metric')).toBe('5 mm');
+    expect(formatDistance(2.6, 'us')).toBe('1.6 mi');
+    expect(formatDistance(2.6, 'metric')).toBe('2.6 km');
   });
 });
 
-describe('confidenceLevel / formatRangeIn', () => {
-  it('labels confidence and hides a range that rounds away', () => {
+describe('confidenceLevel', () => {
+  it('labels confidence', () => {
     expect(confidenceLevel(null)).toBeNull();
     expect(confidenceLevel(0.6)).toBe('High');
     expect(confidenceLevel(0.3)).toBe('Medium');
     expect(confidenceLevel(0.29)).toBe('Low');
-    expect(formatRangeIn(inCm(5), inCm(12))).toBe('5–12 in');
-    expect(formatRangeIn(inCm(5.1), inCm(4.9))).toBeNull();
   });
 });
 

@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
+import { Suspense } from "react";
+import { UnitToggle } from "@/components/unit-toggle";
+import { getUnits } from "@/lib/units-server";
 import { OpenMeteoAttribution } from "@/components/attribution";
 import "./globals.css";
 
@@ -27,6 +30,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
+        <header className="border-b">
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
+            <Link href="/" className="font-heading text-base font-semibold tracking-tight">
+              Snowcast
+            </Link>
+            {/* The cookie is request-time data; the rest of the page still prerenders. */}
+            <Suspense fallback={<UnitToggle units={null} />}>
+              <CurrentUnitToggle />
+            </Suspense>
+          </div>
+        </header>
         {children}
         <footer className="border-t">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-1 px-4 py-6 text-sm text-muted-foreground sm:px-6">
@@ -44,4 +58,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </body>
     </html>
   );
+}
+
+async function CurrentUnitToggle() {
+  return <UnitToggle units={await getUnits()} />;
 }
