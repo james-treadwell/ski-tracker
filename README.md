@@ -28,6 +28,7 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | Read API (`/api/resorts/…`) | ✅ Cached, refreshed by the jobs |
 | Home page: resorts ranked by 72 h snow, range, Powder badge | ✅ |
 | Resort pages: totals, hourly chart, bands, model comparison, NWS discussion, SNOTEL | ✅ |
+| Methodology page; Open-Meteo CC BY 4.0 credit in the footer of every page | ✅ |
 | Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
 
 Known gaps:
@@ -171,6 +172,8 @@ lib/format.ts                 Display units and text (cm → in, m → ft, "like
 components/ui/                shadcn/ui components (base-nova)
 components/hourly-snow-chart.tsx  Recharts snowfall + snow level chart (client component)
 app/resorts/[slug]/           Resort page (prerendered for every resort)
+app/methodology/              How the forecast works (static)
+components/attribution.tsx    Open-Meteo credit, shared by the footer and methodology
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
 drizzle/                      Migrations

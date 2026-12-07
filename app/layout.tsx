@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import Link from "next/link";
+import { OpenMeteoAttribution } from "@/components/attribution";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -13,7 +15,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Snowcast",
+  title: { default: "Snowcast", template: "%s · Snowcast" },
   description:
     "Colorado ski resort snow forecasts by elevation, blended from several weather models.",
 };
@@ -24,7 +26,22 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        {children}
+        <footer className="border-t">
+          <div className="mx-auto flex w-full max-w-5xl flex-col gap-1 px-4 py-6 text-sm text-muted-foreground sm:px-6">
+            <p>
+              <OpenMeteoAttribution />, blended by Snowcast.{" "}
+              <Link href="/methodology" className="underline underline-offset-4 hover:text-foreground">
+                How the forecast works
+              </Link>
+            </p>
+            <p>
+              Forecast discussions from the National Weather Service. Snow observations from USDA NRCS SNOTEL.
+            </p>
+          </div>
+        </footer>
+      </body>
     </html>
   );
 }
