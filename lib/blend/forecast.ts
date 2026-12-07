@@ -3,10 +3,11 @@
  *
  * Per hour: each model's snow fraction from its snow level, weights by lead (weightsFor), blendSwe,
  * and a Kuchera SLR from the weighted column T_max. Per period: hourly SWE and snow summed, P10/P90
- * from the pooled ensemble's ratios over the same period.
+ * from the pooled ensemble's ratios over the same period, and a high/medium/low confidence label from
+ * the relative range and how far the models' own totals disagree.
  */
 import type { ForecastModel } from '../sources/openMeteo';
-import { aggregate } from './aggregate';
+import { aggregate, type ConfidenceLabel, confidenceLabel, modelDisagreement, relativeSpread } from './aggregate';
 import { blendSwe, type BlendMember, type BlendWeights, type EnsembleSwe, snowPercentiles } from './blend';
 import { clamp, columnMaxTempC, snowFraction, snowLevelM } from './phase';
 import { kucheraSlr } from './slr';
@@ -58,7 +59,7 @@ export interface PointBlendInput {
   ensemble: readonly EnsembleWindow[];
   /** b_resort from verification; 1 until it exists. */
   biasRatio?: number;
-  /** w_{m,L}; defaults to the starting weights. */
+  /** w_{m,L}; defaults to the starting weights (skillWeightsFor() gives the verified ones). */
   weightFor?: (model: ForecastModel, leadHours: number) => number;
 }
 
@@ -71,11 +72,16 @@ export interface BlendedRow {
   snowP90Cm: number;
   sweP50Mm: number;
   snowLevelM: number | null;
+  /** Legacy 0–1 measure from the range alone; confidenceLevel replaces it. */
   confidence: number | null;
+  /** Periods only: hourly rows are too short for model agreement to mean much. */
+  confidenceLevel: ConfidenceLabel | null;
 }
 
 interface BlendedHour {
   sweMm: number;
+  /** Each weighted model's own snow-phase SWE this hour (QPF × snow fraction). */
+  byModel: Map<ForecastModel, number>;
   /** SWE × SLR, mm of snow (before the bias ratio). */
   snowMm: number;
   snowLevelM: number | null;
@@ -113,7 +119,8 @@ function blendHour(input: PointBlendInput, stamp: number, index: Map<ForecastMod
   const sweMm = blendSwe(members, weights);
   if (sweMm === null) return null;
   const slr = tW > 0 ? kucheraSlr(tSum / tW) : 0;
-  return { sweMm, snowMm: sweMm * slr, snowLevelM: wSum > 0 ? slSum / wSum : null };
+  const byModel = new Map(members.map((m) => [m.model, m.qpfMm * m.snowFraction]));
+  return { sweMm, byModel, snowMm: sweMm * slr, snowLevelM: wSum > 0 ? slSum / wSum : null };
 }
 
 /** Member-weighted mean of each ensemble's percentiles, per 6 h window. */
@@ -172,6 +179,8 @@ function toRow(
   snowLevel: number | null,
   bias: number,
   ens: EnsembleSwe | undefined,
+  /** Each model's SWE total over the period; leave out for hourly rows. */
+  modelTotals?: readonly number[],
 ): BlendedRow {
   // Effective SLR for the period; any value works when there's no SWE.
   const slr = sweMm > 0 ? snowMm / sweMm : 0;
@@ -189,6 +198,9 @@ function toRow(
       const c = confidenceFromRange(p.p10Cm, p.p90Cm, ens !== undefined);
       return c === null ? null : r2(c);
     })(),
+    confidenceLevel: modelTotals
+      ? confidenceLabel(relativeSpread(p.p10Cm, p.p50Cm, p.p90Cm, ens !== undefined), modelDisagreement(modelTotals))
+      : null,
   };
 }
 
@@ -200,6 +212,14 @@ function periodSnowLevel(hours: readonly BlendedHour[]): number | null {
   return swe > 0
     ? withSl.reduce((a, h) => a + h.sweMm * h.snowLevelM!, 0) / swe
     : withSl.reduce((a, h) => a + h.snowLevelM!, 0) / withSl.length;
+}
+
+/** Each model's SWE total over the hours, for models with a weighted value in every one of them. */
+function modelTotals(hours: readonly BlendedHour[]): number[] {
+  if (hours.length === 0) return [];
+  return [...hours[0].byModel.keys()]
+    .filter((m) => hours.every((h) => h.byModel.has(m)))
+    .map((m) => hours.reduce((a, h) => a + h.byModel.get(m)!, 0));
 }
 
 /**
@@ -233,7 +253,17 @@ export function blendPoint(input: PointBlendInput): BlendedRow[] {
     if (hours.length < n) continue;
     const toS = input.startS + n * HOUR_S;
     rows.push(
-      toRow(period, input.startS, toS, sweTotals(n), snowTotals(n), periodSnowLevel(hours.slice(0, n)), bias, ensembleForPeriod(pooled, input.startS, toS)),
+      toRow(
+        period,
+        input.startS,
+        toS,
+        sweTotals(n),
+        snowTotals(n),
+        periodSnowLevel(hours.slice(0, n)),
+        bias,
+        ensembleForPeriod(pooled, input.startS, toS),
+        modelTotals(hours.slice(0, n)),
+      ),
     );
   }
   return rows;

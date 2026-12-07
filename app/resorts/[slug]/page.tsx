@@ -237,8 +237,8 @@ function AvalancheDanger({ rating, timeZone }: { rating: Conditions["avalanche"]
   );
 }
 
-function ConfidenceBadge({ confidence }: { confidence: number | null }) {
-  const level = confidenceLevel(confidence);
+function ConfidenceBadge({ label }: { label: Band["totals"][number]["confidenceLevel"] }) {
+  const level = confidenceLevel(label);
   if (!level) return null;
   return <Badge variant={CONFIDENCE_VARIANT[level]}>{level} confidence</Badge>;
 }
@@ -268,7 +268,7 @@ function HeroTotals({ band, units }: { band: Band; units: Units }) {
                           ? (formatSnowSpan(t.snowP10Cm, t.snowP90Cm, units) ?? "No range")
                           : "No range"}
                       </span>
-                      <ConfidenceBadge confidence={t.confidence} />
+                      <ConfidenceBadge label={t.confidenceLevel} />
                     </>
                   ) : (
                     <span className="text-muted-foreground">–</span>
@@ -365,7 +365,10 @@ function ModelsCard({
         <CardTitle>Model comparison</CardTitle>
         <CardDescription>
           What each model forecasts here on its own. The blend weights them by lead time
-          {models?.weights.source === "starting" ? " (starting weights for now)" : ""}.
+          {models?.weights.source === "model_skill"
+            ? ", leaning toward the models that have matched SNOTEL best here over the last 30 days"
+            : " (starting weights until there's verification history)"}
+          .
         </CardDescription>
       </CardHeader>
       <CardContent>

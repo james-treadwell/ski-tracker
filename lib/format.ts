@@ -84,12 +84,11 @@ export function formatDistance(km: number, units: Units): string {
 
 export type ConfidenceLevel = 'High' | 'Medium' | 'Low';
 
-/** Confidence (0–1) as a label: High ≥ 0.6, Medium ≥ 0.3, else Low. Null without an ensemble. */
-export function confidenceLevel(confidence: number | null): ConfidenceLevel | null {
-  if (confidence === null) return null;
-  if (confidence >= 0.6) return 'High';
-  if (confidence >= 0.3) return 'Medium';
-  return 'Low';
+const CONFIDENCE_TEXT = { high: 'High', medium: 'Medium', low: 'Low' } as const satisfies Record<string, ConfidenceLevel>;
+
+/** The blend's stored label for display; null when it has none (hourly rows, or no ensemble and one model). */
+export function confidenceLevel(label: keyof typeof CONFIDENCE_TEXT | null | undefined): ConfidenceLevel | null {
+  return label ? CONFIDENCE_TEXT[label] : null;
 }
 
 // ---------------------------------------------------------------------------

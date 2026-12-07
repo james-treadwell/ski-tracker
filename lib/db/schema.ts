@@ -23,6 +23,8 @@ export const blendPeriod = pgEnum('blend_period', ['24h', '48h', '72h', '5d', '1
 
 export const leadBucket = pgEnum('lead_bucket', ['d1', 'd2-3', 'd4-7', 'd8-10']);
 
+export const confidenceLevel = pgEnum('confidence_level', ['high', 'medium', 'low']);
+
 const tstz = (name: string) => timestamp(name, { withTimezone: true });
 
 // ---------------------------------------------------------------------------
@@ -205,7 +207,9 @@ export const blendedForecast = pgTable(
     snowP90Cm: real('snow_p90_cm'),
     sweP50Mm: real('swe_p50_mm'),
     snowLevelM: real('snow_level_m'),
-    confidence: real('confidence'), // 0–1
+    confidence: real('confidence'), // 0–1, legacy: range only
+    /** From the relative range and model agreement; periods only. */
+    confidenceLevel: confidenceLevel('confidence_level'),
     computedAt: tstz('computed_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.pointId, t.period, t.validStart] })],

@@ -25,7 +25,8 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | Avalanche danger (avalanche.org map layer, zone by point-in-polygon) | ✅ Ingested daily; shown on resort pages |
 | Daily rollup into `forecast_daily_by_model`, 48 h prune of raw rows | ✅ Runs daily with observations |
 | Verification: per-day errors on cold days → `model_skill` (MAE, bias, n) and `resorts.bias_ratio` | ✅ Daily, in the observations job. The blend doesn't read either yet |
-| Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly, using starting weights (placeholders) until verification exists |
+| Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly; skill-based weights shrunk toward the (placeholder) starting weights; no bias ratio yet |
+| Confidence labels (high / medium / low) from range and model agreement | ✅ Thresholds are placeholders |
 | Read API (`/api/resorts/…`) | ✅ Cached, refreshed by the jobs |
 | Home page: resorts ranked by 72 h snow, range, Powder badge | ✅ |
 | Resort pages: totals, hourly chart, bands, model comparison, NWS discussion, SNOTEL | ✅ |
@@ -74,10 +75,14 @@ SNOTEL ─────┘                                     observations, nws_
    (one set of rows per `window_end`), and sets `resorts.bias_ratio` = total observed ÷ total blended SWE,
    clamped to 0.7–1.5. Past blends aren't stored, so each one is rebuilt from the models' daily SWE with the
    blend's own weights.
-4. **Blend.** At the end of every short-range run: each model's latest run per point, weighted by lead time
-   (starting weights until verification exists), with snow fraction from the snow level and a Kuchera SLR,
-   for hourly rows (72 h) and 24h/48h/72h/5d/10d totals. P10/P90 come from the ensemble's spread. The job
-   then calls `revalidateTag('forecast', { expire: 0 })` so pages read the new numbers.
+4. **Blend.** At the end of every short-range run: each model's latest run per point, weighted by lead time,
+   with snow fraction from the snow level and a Kuchera SLR, for hourly rows (72 h) and 24h/48h/72h/5d/10d
+   totals. Weights (`skillWeights` in `lib/blend/weights.ts`): per resort and lead bucket, prior × 1/(MAE + 1)
+   normalized, and each model moves n / (n + 15) of the way from its starting weight toward that, so with
+   no history the starting weights apply exactly. P10/P90 come from the ensemble's spread. Each period gets a
+   confidence label (`lib/blend/aggregate.ts`): (P90 − P10) / P50 and the spread of the models' own totals
+   (coefficient of variation), high when both are tight and low when either is wide. The job then calls
+   `revalidateTag('forecast', { expire: 0 })` so pages read the new numbers.
 
 ## Scheduled jobs
 
@@ -247,9 +252,9 @@ detected no framework; without the pin, production serves only `public/` and eve
 
 ## Next steps
 
-1. Blend from verification: weights from `model_skill` and `resorts.bias_ratio`, once there are enough cold
-   snowy days per resort to trust them (a minimum n).
-2. Replace the placeholder starting weights; per-period ensemble totals for tighter P10/P90.
+1. Apply `resorts.bias_ratio` in the blend, once there are enough cold snowy days per resort to trust it.
+2. Replace the placeholder starting weights and confidence thresholds; per-period ensemble totals for tighter
+   P10/P90 (today every 5d/10d total is labelled low because of it).
 3. Resort snow reports.
 4. Prune `ensemble_6h`.
 

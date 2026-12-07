@@ -11,7 +11,7 @@
 import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { cacheLife, cacheTag } from 'next/cache';
 import { blendPoint } from './blend/forecast';
-import { STARTING_WEIGHTS } from './blend/weights';
+import { STARTING_WEIGHTS, skillWeightsByBucket } from './blend/weights';
 import { db } from './db/client';
 import {
   avalancheDanger,
@@ -63,6 +63,7 @@ const periodColumns = {
   sweP50Mm: blendedForecast.sweP50Mm,
   snowLevelM: blendedForecast.snowLevelM,
   confidence: blendedForecast.confidence,
+  confidenceLevel: blendedForecast.confidenceLevel,
 };
 
 async function resortBySlug(slug: string) {
@@ -263,8 +264,8 @@ export async function getResortModels(slug: string) {
   return {
     resort: resort.info,
     validFrom: new Date(startS * 1000),
-    // The blend doesn't read model_skill yet: it uses the starting weights (and no bias ratio).
-    weights: { source: 'starting' as 'starting' | 'model_skill', starting: STARTING_WEIGHTS },
+    // What the blend uses per lead bucket: the starting weights shrunk toward model_skill (no bias ratio yet).
+    weights: { source: skill.length ? 'model_skill' : 'starting', starting: STARTING_WEIGHTS, effective: skillWeightsByBucket(skill) },
     skill,
     bands: points.map((p) => ({
       band: p.band,

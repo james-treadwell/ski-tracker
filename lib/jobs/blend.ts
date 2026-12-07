@@ -4,11 +4,12 @@
  */
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { blendedForecast, forecastPoints } from '../db/schema';
+import { blendedForecast, forecastPoints, modelSkill } from '../db/schema';
 import { type BlendedRow, type EnsembleWindow, HORIZON_H, type ModelSeries, blendPoint } from '../blend/forecast';
+import { type SkillRow, skillWeightsFor } from '../blend/weights';
 import type { ForecastModel } from '../sources/openMeteo';
 
-/** blended_forecast has 11 columns; 2,000 rows = 22k bind parameters per insert. */
+/** blended_forecast has 12 columns; 2,000 rows = 24k bind parameters per insert. */
 const UPSERT_CHUNK = 2000;
 /** Raw hourly rows are pruned after 48 h, so no usable run is older. */
 const RUN_LOOKBACK_H = 48;
@@ -125,19 +126,35 @@ export async function loadEnsemble(startS: number, resortIds?: readonly number[]
 /** Top of the current hour, unix seconds. */
 export const currentHourS = (now = Date.now()) => Math.floor(now / 3_600_000) * 3600;
 
-/** Blend every point; no writes. */
+/** Each resort's model_skill rows from its latest window; resorts without any are absent. */
+export async function loadSkill(resortIds?: readonly number[]): Promise<Map<number, SkillRow[]>> {
+  const rows = await db
+    .select({ resortId: modelSkill.resortId, model: modelSkill.model, leadBucket: modelSkill.leadBucket, maeMm: modelSkill.maeMm, n: modelSkill.n })
+    .from(modelSkill)
+    .where(
+      sql`${modelSkill.windowEnd} = (SELECT max(s.window_end) FROM ${modelSkill} s WHERE s.resort_id = ${modelSkill.resortId}) ${inIds('model_skill.resort_id', resortIds)}`,
+    );
+  const byResort = new Map<number, SkillRow[]>();
+  for (const { resortId, ...r } of rows) byResort.set(resortId, [...(byResort.get(resortId) ?? []), r]);
+  return byResort;
+}
+
+/** Blend every point with its resort's skill-based weights; no writes. */
 export async function computeBlend(startS = currentHourS()): Promise<(BlendedRow & { pointId: number })[]> {
-  const [points, series, ensemble] = await Promise.all([
+  const [points, series, ensemble, skill] = await Promise.all([
     db.select({ id: forecastPoints.id, resortId: forecastPoints.resortId, elevM: forecastPoints.elevM }).from(forecastPoints),
     loadSeries(startS),
     loadEnsemble(startS),
+    loadSkill(),
   ]);
+  const weightFor = new Map([...skill].map(([resortId, rows]) => [resortId, skillWeightsFor(rows)]));
   return points.flatMap((p) =>
     blendPoint({
       elevM: p.elevM,
       startS,
       series: series.get(p.id) ?? [],
       ensemble: ensemble.get(p.resortId) ?? [],
+      weightFor: weightFor.get(p.resortId),
     }).map((row) => ({ pointId: p.id, ...row })),
   );
 }
@@ -168,6 +185,7 @@ export async function runBlend(): Promise<number> {
             sweP50Mm: sql`excluded.swe_p50_mm`,
             snowLevelM: sql`excluded.snow_level_m`,
             confidence: sql`excluded.confidence`,
+            confidenceLevel: sql`excluded.confidence_level`,
             computedAt: sql`excluded.computed_at`,
           },
         }),
