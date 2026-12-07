@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../db/client', () => ({ db: {} }));
-const { observedDays, pickPoint, scoreDays, NEAR_ZERO_MM } = await import('./score');
+const { bucketForDay, observedDays, pickPoint, scoreDays, NEAR_ZERO_MM } = await import('./score');
 type StationDay = import('./score').StationDay;
 type DailyForecast = import('./score').DailyForecast;
 
@@ -20,6 +20,7 @@ const fc = (over: Partial<DailyForecast>): DailyForecast => ({
   model: 'gfs',
   initDate: '2026-12-02',
   validDate: '2026-12-04',
+  forecastDay: 2,
   sweMm: 8,
   ...over,
 });
@@ -68,6 +69,12 @@ describe('pickPoint', () => {
   });
 });
 
+describe('bucketForDay', () => {
+  it('maps forecast days to model_skill buckets', () => {
+    expect([0, 1, 2, 3, 4, 7, 8, 10, 11].map(bucketForDay)).toEqual([null, 'd1', 'd2-3', 'd2-3', 'd4-7', 'd4-7', 'd8-10', 'd8-10', null]);
+  });
+});
+
 describe('scoreDays', () => {
   const observed = [{ resortId: 1, date: '2026-12-04', precipMm: 10, stations: 3 }];
 
@@ -79,6 +86,7 @@ describe('scoreDays', () => {
         initDate: '2026-12-02',
         validDate: '2026-12-04',
         leadDays: 2,
+        leadBucket: 'd2-3',
         forecastMm: 7.5,
         observedMm: 10,
         errorMm: -2.5,
@@ -105,6 +113,12 @@ describe('scoreDays', () => {
     expect(scoreDays([fc({ validDate: '2026-12-05' })], observed)).toEqual([]);
     expect(scoreDays([fc({ resortId: 2 })], observed)).toEqual([]);
     expect(scoreDays([fc({ initDate: '2026-12-05' })], observed)).toEqual([]);
+  });
+
+  it('buckets by forecast day, not by valid date − init date, and drops days past 10', () => {
+    // A 00Z run's first day: valid date = init date, forecast day 1.
+    expect(scoreDays([fc({ initDate: '2026-12-04', forecastDay: 1 })], observed)[0]).toMatchObject({ leadDays: 0, leadBucket: 'd1' });
+    expect(scoreDays([fc({ initDate: '2026-11-23', forecastDay: 11 })], observed)).toEqual([]);
   });
 
   it('scores each init date separately', () => {

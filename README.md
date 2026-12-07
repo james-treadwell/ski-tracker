@@ -24,8 +24,7 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | SNOTEL daily observations | ✅ Ingested daily (last 3 days, upserted) |
 | Avalanche danger (avalanche.org map layer, zone by point-in-polygon) | ✅ Ingested daily; shown on resort pages |
 | Daily rollup into `forecast_daily_by_model`, 48 h prune of raw rows | ✅ Runs daily with observations |
-| Verification scoring (`lib/verify/score.ts`): per-day errors on cold days | ✅ Built, not yet run on a schedule |
-| Verification job (`/api/jobs/verify` → `model_skill`) | ⏳ Not built |
+| Verification: per-day errors on cold days → `model_skill` (MAE, bias, n) and `resorts.bias_ratio` | ✅ Daily, in the observations job. The blend doesn't read either yet |
 | Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly, using starting weights (placeholders) until verification exists |
 | Read API (`/api/resorts/…`) | ✅ Cached, refreshed by the jobs |
 | Home page: resorts ranked by 72 h snow, range, Powder badge | ✅ |
@@ -51,7 +50,7 @@ SNOTEL ─────┘                                     observations, nws_
                                        daily rollup ◄─────┘
                                             │
                                             ▼
-                                  forecast_daily_by_model ──► verify ⏳ ──► model_skill
+                                  forecast_daily_by_model ──► verify ──► model_skill
                                                                                │
                                      blend ◄───────────────────────────────────┘
                                        │
@@ -69,7 +68,12 @@ SNOTEL ─────┘                                     observations, nws_
    day: the model's `swe_mm` at the resort's forecast point closest in elevation to its stations, minus the
    weighted mean SNOTEL precip increment over the stations whose max temperature stayed at or below 2 °C
    (so it fell as snow). Days where both are under 1.27 mm (half a 0.1 in gauge step) are skipped, so dry
-   days don't flatter every model. Lead = valid date − init date.
+   days don't flatter every model. Lead = valid date − init date; the lead bucket uses `lead_days` instead
+   (day 1 = first full SNOTEL day after the run), since valid date − init date is 0 for a 00Z run's first day
+   and 1 for a 12Z run's. `lib/verify/skill.ts` groups 30 days of errors ending yesterday into `model_skill`
+   (one set of rows per `window_end`), and sets `resorts.bias_ratio` = total observed ÷ total blended SWE,
+   clamped to 0.7–1.5. Past blends aren't stored, so each one is rebuilt from the models' daily SWE with the
+   blend's own weights.
 4. **Blend.** At the end of every short-range run: each model's latest run per point, weighted by lead time
    (starting weights until verification exists), with snow fraction from the snow level and a Kuchera SLR,
    for hourly rows (72 h) and 24h/48h/72h/5d/10d totals. P10/P90 come from the ensemble's spread. The job
@@ -87,8 +91,7 @@ Times are UTC unless noted. On Hobby every run can start up to 15 minutes late.
 | `/api/jobs/global` | `0 4,10,16,22 * * *` | GFS, ECMWF IFS, ICON, GEM to 10 days + NBM to 11 days | 300 |
 | `/api/jobs/ensemble` | `40 1,7,13,19 * * *` | ECMWF, GEFS, GEM ensembles at each resort's mid point | ~210 |
 | `/api/jobs/nws` | `50 */3 * * *` | Gridpoint snowfall per resort + latest AFD per office | — |
-| `/api/jobs/observations` | `0 9 * * *` America/Denver | SNOTEL (last 3 days) and avalanche danger, then rollup, then prune | — |
-| `/api/jobs/verify` | daily, after observations | _not built; not scheduled_ | — |
+| `/api/jobs/observations` | `0 9 * * *` America/Denver | SNOTEL (last 3 days) and avalanche danger, then rollup, then verification, then prune | — |
 
 That comes to about 1,230 runs a month (Hobby allows 5,000) and about 4,900 Open-Meteo calls a day (the free
 tier allows 10,000 a day and 600 a minute). The Open-Meteo jobs are offset so the 15-minute delay can't stack
@@ -175,6 +178,7 @@ lib/jobs/ingest.ts            Job bodies
 lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
 lib/jobs/blend.ts             Blend loader and blended_forecast writer
 lib/verify/score.ts           Forecast errors against cold-day SNOTEL precip (pure parts unit-tested)
+lib/verify/skill.ts           model_skill and resorts.bias_ratio from 30 days of errors
 lib/blend/                    Blend math (pure, unit-tested)
 lib/queries.ts                Cached read queries for pages and the read API
 lib/units.ts                  Unit conversions and the units cookie (data stays metric)
@@ -243,8 +247,8 @@ detected no framework; without the pin, production serves only `public/` and eve
 
 ## Next steps
 
-1. `verify` job: aggregate `scoreWindow()` errors by lead bucket into `model_skill` (MAE, bias, n), then add it
-   to `vercel.json`.
+1. Blend from verification: weights from `model_skill` and `resorts.bias_ratio`, once there are enough cold
+   snowy days per resort to trust them (a minimum n).
 2. Replace the placeholder starting weights; per-period ensemble totals for tighter P10/P90.
 3. Resort snow reports.
 4. Prune `ensemble_6h`.

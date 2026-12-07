@@ -365,7 +365,7 @@ function ModelsCard({
         <CardTitle>Model comparison</CardTitle>
         <CardDescription>
           What each model forecasts here on its own. The blend weights them by lead time
-          {models?.weights.source === "starting" ? " (starting weights until verification is running)" : ""}.
+          {models?.weights.source === "starting" ? " (starting weights for now)" : ""}.
         </CardDescription>
       </CardHeader>
       <CardContent>

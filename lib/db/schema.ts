@@ -50,6 +50,11 @@ export const resorts = pgTable('resorts', {
    * area is identified by one member zone's id, so this can change from day to day.
    */
   avyZone: text('avy_zone'),
+  /**
+   * b_resort: observed ÷ blended SWE on scored days over the last 30, clamped to 0.7–1.5. Written daily
+   * by verification; null until there's data (the blend treats null as 1).
+   */
+  biasRatio: real('bias_ratio'),
 });
 
 /** 3 per resort; elevation is passed to Open-Meteo for downscaling. */
