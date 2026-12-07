@@ -51,7 +51,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </Link>
             </p>
             <p>
-              Forecast discussions from the National Weather Service. Snow observations from USDA NRCS SNOTEL.
+              Forecast discussions from the National Weather Service. Snow observations from USDA NRCS SNOTEL. Avalanche danger from CAIC via avalanche.org.
             </p>
           </div>
         </footer>

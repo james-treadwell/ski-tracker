@@ -4,6 +4,7 @@
 import { and, desc, eq, notInArray, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import {
+  avalancheDanger,
   ensemble6h,
   forecastHourly,
   forecastPoints,
@@ -12,6 +13,7 @@ import {
   resorts,
   resortStations,
 } from '../db/schema';
+import { fetchAvalancheZones, ratingOf, zoneForPoint } from '../sources/avalanche';
 import { fetchGridpointSnowfall, fetchLatestDiscussion } from '../sources/nws';
 import {
   type EnsembleModel,
@@ -36,7 +38,10 @@ const MODEL_CONCURRENCY = 2;
 /** forecast_hourly has 12 columns; 2,000 rows = 24k bind parameters per insert. */
 const INSERT_CHUNK = 2000;
 const DISCUSSIONS_KEPT = 5;
-const SNOTEL_LOOKBACK_DAYS = 7;
+/** Days re-fetched each run: enough for late QC corrections, and one failed run heals the next day. */
+const SNOTEL_LOOKBACK_DAYS = 3;
+/** A resort this close to an avalanche zone, but outside it, still takes that zone's rating. */
+const AVY_MAX_GAP_KM = 5;
 /** Matches the blend's longest period (10d). */
 const ENSEMBLE_DAYS = 10;
 
@@ -183,20 +188,21 @@ export async function nws(): Promise<RunSummary[]> {
 // ---------------------------------------------------------------------------
 
 /**
- * Daily: SNOTEL values (then the "conditions" cache tag is expired), then the rollup of raw hourly output into forecast_daily_by_model, then the
- * prune of raw rows from runs fetched more than 48 h ago. The prune only runs if the rollup succeeded,
- * so raw rows are never deleted before they've been rolled up. TODO: avalanche danger.
+ * Daily: SNOTEL values and avalanche danger (then the "conditions" cache tag is expired), then the
+ * rollup of raw hourly output into forecast_daily_by_model, then the prune of raw rows from runs
+ * fetched more than 48 h ago. The prune only runs if the rollup succeeded, so raw rows are never
+ * deleted before they've been rolled up.
  */
 export async function dailyObservations(): Promise<RunSummary[]> {
-  const snotel = await ingestSnotel();
-  if (snotel.status === 'ok') revalidateTag(CONDITIONS_TAG, { expire: 0 });
+  const fetched = await Promise.all([ingestSnotel(), ingestAvalanche()]);
+  if (fetched.some((r) => r.status === 'ok')) revalidateTag(CONDITIONS_TAG, { expire: 0 });
   const rollup = await trackRun({ source: 'rollup-daily' }, async () => ({ rows: await rollupDaily() }));
-  if (rollup.status !== 'ok') return [snotel, rollup];
+  if (rollup.status !== 'ok') return [...fetched, rollup];
   const prune = await trackRun({ source: 'prune-hourly' }, async () => ({ rows: await pruneRawHourly() }));
-  return [snotel, rollup, prune];
+  return [...fetched, rollup, prune];
 }
 
-/** Re-fetches the last 7 days for every linked station, so late QC corrections overwrite. */
+/** Re-fetches the last few days for every linked station and upserts, so late QC corrections overwrite. */
 async function ingestSnotel(): Promise<RunSummary> {
   return trackRun({ source: 'snotel' }, async ({ addCalls }) => {
       const triplets = (await db.selectDistinct({ triplet: resortStations.triplet }).from(resortStations)).map((r) => r.triplet);
@@ -223,5 +229,47 @@ async function ingestSnotel(): Promise<RunSummary> {
           }),
       );
       return { rows: rows.length };
+  });
+}
+
+/**
+ * Today's avalanche.org map layer: each resort's zone by point-in-polygon on the resort's lat/lon,
+ * stored on the resort (CAIC regroups zones daily), and the day's rating for every matched zone.
+ * Resorts with no zone nearby get nulls.
+ */
+async function ingestAvalanche(): Promise<RunSummary> {
+  return trackRun({ source: 'avalanche' }, async ({ addCalls }) => {
+    addCalls(1);
+    const zones = await fetchAvalancheZones();
+    const all = await db.select({ id: resorts.id, lat: resorts.lat, lon: resorts.lon }).from(resorts);
+
+    const matches = all.map((r) => ({ resortId: r.id, zone: zoneForPoint(zones, r.lat, r.lon, AVY_MAX_GAP_KM)?.zone ?? null }));
+    const ratings = new Map<string, NonNullable<ReturnType<typeof ratingOf>>>();
+    for (const { zone } of matches) {
+      const rating = zone && ratingOf(zone);
+      if (rating) ratings.set(`${rating.centerId}/${rating.zone}/${rating.date}`, rating);
+    }
+
+    const updates = matches.map(({ resortId, zone }) =>
+      db
+        .update(resorts)
+        .set({ avyCenterId: zone?.properties.center_id ?? null, avyZone: zone ? String(zone.id) : null })
+        .where(eq(resorts.id, resortId)),
+    );
+    const upsert = ratings.size
+      ? [
+          db
+            .insert(avalancheDanger)
+            .values([...ratings.values()].map((r) => ({ avyCenterId: r.centerId, zone: r.zone, date: r.date, level: r.level })))
+            .onConflictDoUpdate({
+              target: [avalancheDanger.avyCenterId, avalancheDanger.zone, avalancheDanger.date],
+              set: { level: sql`excluded.level` },
+            }),
+        ]
+      : [];
+    // One transaction, so a resort never points at a zone whose rating isn't stored yet.
+    const [first, ...rest] = [...updates, ...upsert];
+    if (first) await db.batch([first, ...rest]);
+    return { rows: ratings.size };
   });
 }

@@ -21,19 +21,22 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | Open-Meteo deterministic models (HRRR, NBM, GFS, ECMWF, ICON, GEM) | ✅ Ingested on schedule |
 | Open-Meteo ensembles (ECMWF, GEFS, GEM) as 6-hourly SWE P10/P50/P90 | ✅ Ingested on schedule |
 | NWS gridpoint snowfall and forecast discussions | ✅ Ingested on schedule |
-| SNOTEL daily observations | ✅ Ingested daily |
+| SNOTEL daily observations | ✅ Ingested daily (last 3 days, upserted) |
+| Avalanche danger (avalanche.org map layer, zone by point-in-polygon) | ✅ Ingested daily; shown on resort pages |
 | Daily rollup into `forecast_daily_by_model`, 48 h prune of raw rows | ✅ Runs daily with observations |
-| Verification (`/api/jobs/verify` → `model_skill`) | ⏳ Not built |
+| Verification scoring (`lib/verify/score.ts`): per-day errors on cold days | ✅ Built, not yet run on a schedule |
+| Verification job (`/api/jobs/verify` → `model_skill`) | ⏳ Not built |
 | Blend (`blended_forecast`), re-run after each short-range ingest | ✅ Runs hourly, using starting weights (placeholders) until verification exists |
 | Read API (`/api/resorts/…`) | ✅ Cached, refreshed by the jobs |
 | Home page: resorts ranked by 72 h snow, range, Powder badge | ✅ |
 | Resort pages: totals, hourly chart, bands, model comparison, NWS discussion, SNOTEL | ✅ |
 | Methodology page; Open-Meteo CC BY 4.0 credit in the footer of every page | ✅ |
 | US units by default with a metric toggle (cookie); phone layout checked at 390 px | ✅ |
-| Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
+| Resort snow reports | ⏳ Table exists; no ingest yet |
 
 Known gaps:
 - **Sunlight** has no SNOTEL station within 30 km, so it can't be verified yet.
+- **Steamboat** sits ~2 km outside CAIC's zone polygons; it takes the nearest zone's rating (allowed up to 5 km).
 - **GEM** and **ICON EPS** don't publish run times that Open-Meteo exposes, so their `init_time` is empty and
   the rollup falls back to the fetch time.
 - **`ensemble_6h`** is never pruned (it grows by about 9,000 rows a day).
@@ -61,8 +64,12 @@ SNOTEL ─────┘                                     observations, nws_
 2. **Roll up.** Once a day, hourly model output becomes daily snow-phase SWE per point, model, run and day, on
    the same day boundary as SNOTEL. Raw hourly rows are then deleted 48 h after their run was fetched; the
    daily rows are kept long term.
-3. **Verify** _(next)_: score each model's daily forecasts against SNOTEL over a rolling 30 days, by lead time
-   (`d1`, `d2-3`, `d4-7`, `d8-10`).
+3. **Verify** _(job next)_: score each model's daily forecasts against SNOTEL over a rolling 30 days, by lead time
+   (`d1`, `d2-3`, `d4-7`, `d8-10`). `lib/verify/score.ts` produces one error per resort, model, init date and
+   day: the model's `swe_mm` at the resort's forecast point closest in elevation to its stations, minus the
+   weighted mean SNOTEL precip increment over the stations whose max temperature stayed at or below 2 °C
+   (so it fell as snow). Days where both are under 1.27 mm (half a 0.1 in gauge step) are skipped, so dry
+   days don't flatter every model. Lead = valid date − init date.
 4. **Blend.** At the end of every short-range run: each model's latest run per point, weighted by lead time
    (starting weights until verification exists), with snow fraction from the snow level and a Kuchera SLR,
    for hourly rows (72 h) and 24h/48h/72h/5d/10d totals. P10/P90 come from the ensemble's spread. The job
@@ -80,7 +87,7 @@ Times are UTC unless noted. On Hobby every run can start up to 15 minutes late.
 | `/api/jobs/global` | `0 4,10,16,22 * * *` | GFS, ECMWF IFS, ICON, GEM to 10 days + NBM to 11 days | 300 |
 | `/api/jobs/ensemble` | `40 1,7,13,19 * * *` | ECMWF, GEFS, GEM ensembles at each resort's mid point | ~210 |
 | `/api/jobs/nws` | `50 */3 * * *` | Gridpoint snowfall per resort + latest AFD per office | — |
-| `/api/jobs/observations` | `0 9 * * *` America/Denver | SNOTEL (last 7 days), then rollup, then prune | — |
+| `/api/jobs/observations` | `0 9 * * *` America/Denver | SNOTEL (last 3 days) and avalanche danger, then rollup, then prune | — |
 | `/api/jobs/verify` | daily, after observations | _not built; not scheduled_ | — |
 
 That comes to about 1,230 runs a month (Hobby allows 5,000) and about 4,900 Open-Meteo calls a day (the free
@@ -102,7 +109,7 @@ use and for debugging in the browser.
 Unknown slugs return 404. Snow is in cm, SWE in mm, elevations in m, times in UTC (ISO 8601).
 
 Every query is cached with `'use cache'` and tagged. `short-range` expires `forecast` after each blend and
-`observations` expires `conditions` after SNOTEL, both with `revalidateTag(tag, { expire: 0 })`, so the next
+`observations` expires `conditions` after SNOTEL or avalanche danger, both with `revalidateTag(tag, { expire: 0 })`, so the next
 request reads fresh data. `/api/resorts` is prerendered at build time and refreshed the same way.
 
 ## Getting started
@@ -162,11 +169,12 @@ app/api/jobs/<name>/route.ts  Scheduled job routes (thin wrappers)
 app/api/resorts/              Read API routes (thin wrappers over lib/queries.ts)
 lib/db/schema.ts              All tables (Drizzle)
 lib/db/client.ts              Drizzle over Neon HTTP
-lib/sources/                  API clients: openMeteo.ts, nws.ts, snotel.ts (Zod-validated)
+lib/sources/                  API clients: openMeteo.ts, nws.ts, snotel.ts, avalanche.ts (Zod-validated)
 lib/jobs/run.ts               Auth, ingest_runs tracking, job response
 lib/jobs/ingest.ts            Job bodies
 lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
 lib/jobs/blend.ts             Blend loader and blended_forecast writer
+lib/verify/score.ts           Forecast errors against cold-day SNOTEL precip (pure parts unit-tested)
 lib/blend/                    Blend math (pure, unit-tested)
 lib/queries.ts                Cached read queries for pages and the read API
 lib/units.ts                  Unit conversions and the units cookie (data stays metric)
@@ -192,6 +200,7 @@ vercel.json                   Framework pin and schedules
 | [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api) | Ensembles | `ecmwf_ifs025` (51 members), `ncep_gefs_seamless` (31), `gem_global` (21). Each member counts as a variable against the call budget |
 | [api.weather.gov](https://www.weather.gov/documentation/services-web-api) | Gridpoint snowfall, forecast discussions | Needs a User-Agent |
 | [NRCS AWDB REST API](https://wcc.sc.egov.usda.gov/awdbRestApi/swagger-ui/index.html) | SNOTEL stations and daily data | Inches and °F, converted to mm, cm and °C |
+| [avalanche.org map layer](https://api.avalanche.org/v2/public/products/map-layer) | Avalanche danger | GeoJSON, one feature per rated area with the day's highest level. CAIC regroups its ~100 small zones into a handful of areas each day, so a resort's zone (`resorts.avy_zone`) is re-matched every run |
 
 ## Conventions worth knowing
 
@@ -234,10 +243,10 @@ detected no framework; without the pin, production serves only `public/` and eve
 
 ## Next steps
 
-1. `verify` job: score `forecast_daily_by_model` against SNOTEL by lead bucket into `model_skill`, then add it
+1. `verify` job: aggregate `scoreWindow()` errors by lead bucket into `model_skill` (MAE, bias, n), then add it
    to `vercel.json`.
 2. Replace the placeholder starting weights; per-period ensemble totals for tighter P10/P90.
-3. Avalanche danger in the observations job; resort snow reports.
+3. Resort snow reports.
 4. Prune `ensemble_6h`.
 
 ## Contributing
