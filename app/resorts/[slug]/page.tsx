@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -22,19 +23,21 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HourlySnowChart, type HourlyPoint } from "@/components/hourly-snow-chart";
 import {
   afdExcerpt,
-  cmToIn,
   confidenceLevel,
-  cToF,
-  formatFeet,
-  formatFeetRange,
-  formatInches,
-  formatRangeIn,
-  kmToMi,
-  mmToIn,
-  mToFt,
+  formatDistance,
+  formatElevation,
+  formatElevationRange,
+  formatPrecip,
+  formatSnow,
+  formatSnowChange,
+  formatSnowSpan,
+  formatSnowTenths,
+  formatTempRange,
   parseAfd,
   type ConfidenceLevel,
 } from "@/lib/format";
+import type { Units } from "@/lib/units";
+import { getUnits } from "@/lib/units-server";
 import {
   getResortConditions,
   getResortDiscussion,
@@ -92,8 +95,33 @@ export async function generateMetadata({ params }: PageProps<"/resorts/[slug]">)
 export default async function ResortPage({ params }: PageProps<"/resorts/[slug]">) {
   const { slug } = await params;
   if (!isSlug(slug)) notFound();
+  // Cached; checked here so the name is in the prerendered shell.
+  const forecast = await getResortForecast(slug);
+  if (!forecast) notFound();
 
-  const [forecast, models, conditions, discussion] = await Promise.all([
+  return (
+    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 py-8 sm:gap-8 sm:px-6 sm:py-10">
+      <header className="flex flex-col gap-2">
+        <Link
+          href="/"
+          className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" aria-hidden />
+          All resorts
+        </Link>
+        <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">{forecast.resort.name}</h1>
+      </header>
+      {/* Everything with a number depends on the reader's units (a cookie), so it streams per request. */}
+      <Suspense fallback={<ResortSkeleton />}>
+        <ResortBody slug={slug} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function ResortBody({ slug }: { slug: string }) {
+  const [units, forecast, models, conditions, discussion] = await Promise.all([
+    getUnits(),
     getResortForecast(slug),
     getResortModels(slug),
     getResortConditions(slug),
@@ -113,21 +141,11 @@ export default async function ResortPage({ params }: PageProps<"/resorts/[slug]"
   });
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-8 px-4 py-10 sm:px-6">
-      <header className="flex flex-col gap-2">
-        <Link
-          href="/"
-          className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" aria-hidden />
-          All resorts
-        </Link>
-        <h1 className="font-heading text-3xl font-semibold tracking-tight">{resort.name}</h1>
-        <p className="text-muted-foreground tabular-nums">
-          {formatFeetRange(resort.baseElevM, resort.summitElevM)}
-          {forecast.computedAt && <> · Updated {updated.format(forecast.computedAt)}</>}
-        </p>
-      </header>
+    <>
+      <p className="-mt-4 text-muted-foreground tabular-nums sm:-mt-6">
+        {formatElevationRange(resort.baseElevM, resort.summitElevM, units)}
+        {forecast.computedAt && <> · Updated {updated.format(forecast.computedAt)}</>}
+      </p>
 
       {forecast.bands.length === 0 ? (
         <p className="text-muted-foreground">No forecast points for this resort yet.</p>
@@ -137,15 +155,15 @@ export default async function ResortPage({ params }: PageProps<"/resorts/[slug]"
             {forecast.bands.map((b) => (
               <TabsTrigger key={b.band} value={b.band}>
                 {BAND_TAB[b.band]}
-                <span className="text-muted-foreground tabular-nums">{formatFeet(b.elevM)}</span>
+                <span className="text-muted-foreground tabular-nums">{formatElevation(b.elevM, units)}</span>
               </TabsTrigger>
             ))}
           </TabsList>
           {forecast.bands.map((b) => (
             <TabsContent key={b.band} value={b.band} className="mt-4 flex flex-col gap-6">
-              <HeroTotals band={b} />
-              <HourlyCard band={b} timeZone={tz} />
-              <ModelsCard band={b} models={models} timeZone={tz} />
+              <HeroTotals band={b} units={units} />
+              <HourlyCard band={b} timeZone={tz} units={units} />
+              <ModelsCard band={b} models={models} timeZone={tz} units={units} />
             </TabsContent>
           ))}
         </Tabs>
@@ -153,9 +171,24 @@ export default async function ResortPage({ params }: PageProps<"/resorts/[slug]"
 
       <div className="grid gap-6 lg:grid-cols-2">
         <DiscussionCard discussion={discussion} timeZone={tz} />
-        <ObservedCard conditions={conditions} />
+        <ObservedCard conditions={conditions} units={units} />
       </div>
-    </main>
+    </>
+  );
+}
+
+function ResortSkeleton() {
+  return (
+    <div aria-busy className="flex flex-col gap-6">
+      <div className="h-5 w-64 animate-pulse rounded bg-muted" />
+      <div className="h-8 w-72 animate-pulse rounded-lg bg-muted" />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="h-32 animate-pulse rounded-xl bg-muted" />
+        ))}
+      </div>
+      <div className="h-96 animate-pulse rounded-xl bg-muted" />
+    </div>
   );
 }
 
@@ -168,7 +201,7 @@ function ConfidenceBadge({ confidence }: { confidence: number | null }) {
 }
 
 /** The five totals for one band: P50, P10–P90 range and confidence. */
-function HeroTotals({ band }: { band: Band }) {
+function HeroTotals({ band, units }: { band: Band; units: Units }) {
   if (band.totals.length === 0) {
     return <p className="text-muted-foreground">No blended totals for this band yet.</p>;
   }
@@ -186,10 +219,10 @@ function HeroTotals({ band }: { band: Band }) {
                 <dd className="flex flex-col gap-1.5">
                   {t?.snowP50Cm != null ? (
                     <>
-                      <span className="text-3xl font-semibold tabular-nums">{formatInches(t.snowP50Cm)}</span>
+                      <span className="text-2xl font-semibold tabular-nums sm:text-3xl">{formatSnow(t.snowP50Cm, units)}</span>
                       <span className="text-sm text-muted-foreground tabular-nums">
                         {t.snowP10Cm != null && t.snowP90Cm != null
-                          ? (formatRangeIn(t.snowP10Cm, t.snowP90Cm) ?? "No range")
+                          ? (formatSnowSpan(t.snowP10Cm, t.snowP90Cm, units) ?? "No range")
                           : "No range"}
                       </span>
                       <ConfidenceBadge confidence={t.confidence} />
@@ -207,11 +240,11 @@ function HeroTotals({ band }: { band: Band }) {
   );
 }
 
-function HourlyCard({ band, timeZone }: { band: Band; timeZone: string }) {
+function HourlyCard({ band, timeZone, units }: { band: Band; timeZone: string; units: Units }) {
   const hours: HourlyPoint[] = band.hourly.map((h) => ({
     t: h.validStart.getTime(),
-    snowIn: Math.round(cmToIn(h.snowP50Cm ?? 0) * 100) / 100,
-    snowLevelFt: h.snowLevelM == null ? null : Math.round(mToFt(h.snowLevelM)),
+    snowCm: h.snowP50Cm ?? 0,
+    snowLevelM: h.snowLevelM ?? null,
   }));
   const hourFormat = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "numeric" });
 
@@ -231,8 +264,9 @@ function HourlyCard({ band, timeZone }: { band: Band; timeZone: string }) {
             <HourlySnowChart
               hours={hours}
               bandLabel={BAND_LABEL[band.band]}
-              bandElevFt={Math.round(mToFt(band.elevM))}
+              bandElevM={band.elevM}
               timeZone={timeZone}
+              units={units}
             />
             <details className="text-sm">
               <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
@@ -250,9 +284,9 @@ function HourlyCard({ band, timeZone }: { band: Band; timeZone: string }) {
                   {hours.map((h) => (
                     <TableRow key={h.t}>
                       <TableCell>{hourFormat.format(h.t)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{h.snowIn.toFixed(2)} in</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatSnowTenths(h.snowCm, units)}</TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {h.snowLevelFt === null ? "–" : `${h.snowLevelFt.toLocaleString("en-US")} ft`}
+                        {h.snowLevelM === null ? "–" : formatElevation(h.snowLevelM, units)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -267,10 +301,20 @@ function HourlyCard({ band, timeZone }: { band: Band; timeZone: string }) {
 }
 
 /** Each model's own totals for this band next to the blend. */
-function ModelsCard({ band, models, timeZone }: { band: Band; models: Models | null; timeZone: string }) {
+function ModelsCard({
+  band,
+  models,
+  timeZone,
+  units,
+}: {
+  band: Band;
+  models: Models | null;
+  timeZone: string;
+  units: Units;
+}) {
   const runFormat = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "numeric" });
   const modelBand = models?.bands.find((b) => b.band === band.band);
-  const cell = (cm: number | null | undefined) => (cm == null ? "–" : formatInches(cm));
+  const cell = (cm: number | null | undefined) => (cm == null ? "–" : formatSnow(cm, units));
 
   return (
     <Card>
@@ -286,7 +330,7 @@ function ModelsCard({ band, models, timeZone }: { band: Band; models: Models | n
           <TableHeader>
             <TableRow>
               <TableHead>Model</TableHead>
-              <TableHead>Run</TableHead>
+              <TableHead className="hidden sm:table-cell">Run</TableHead>
               {PERIODS.map((p) => (
                 <TableHead key={p} className="text-right">
                   {p}
@@ -297,7 +341,7 @@ function ModelsCard({ band, models, timeZone }: { band: Band; models: Models | n
           <TableBody>
             <TableRow className="font-medium">
               <TableCell>Blend</TableCell>
-              <TableCell className="text-muted-foreground">–</TableCell>
+              <TableCell className="hidden text-muted-foreground sm:table-cell">–</TableCell>
               {PERIODS.map((p) => (
                 <TableCell key={p} className="text-right tabular-nums">
                   {cell(band.totals.find((t) => t.period === p)?.snowP50Cm)}
@@ -307,7 +351,7 @@ function ModelsCard({ band, models, timeZone }: { band: Band; models: Models | n
             {(modelBand?.models ?? []).map((m) => (
               <TableRow key={m.model}>
                 <TableCell>{MODEL_LABEL[m.model] ?? m.model}</TableCell>
-                <TableCell className="text-muted-foreground tabular-nums">
+                <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
                   {m.issuedAt ? runFormat.format(m.issuedAt) : "–"}
                 </TableCell>
                 {PERIODS.map((p) => (
@@ -379,15 +423,14 @@ function DiscussionCard({ discussion, timeZone }: { discussion: Discussion | nul
 }
 
 /** The nearest SNOTEL station's last 7 days. */
-function ObservedCard({ conditions }: { conditions: Conditions | null }) {
+function ObservedCard({ conditions, units }: { conditions: Conditions | null; units: Units }) {
   const [station, ...others] = conditions?.stations ?? [];
   const dayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
-  const inches = (v: number | null, digits = 0) => (v == null ? "–" : `${v.toFixed(digits)} in`);
   // Days are newest first; each row's depth change needs the day before it.
   const days = station?.days.slice(0, OBSERVED_DAYS).map((d, i) => {
     const prev = station.days[i + 1];
     const change = d.depthCm != null && prev?.depthCm != null && prev.date === previousDate(d.date)
-      ? Math.round(cmToIn(d.depthCm - prev.depthCm))
+      ? d.depthCm - prev.depthCm
       : null;
     return { ...d, change };
   });
@@ -398,7 +441,7 @@ function ObservedCard({ conditions }: { conditions: Conditions | null }) {
         <CardTitle>Observed, last {OBSERVED_DAYS} days</CardTitle>
         {station && (
           <CardDescription>
-            {station.name} SNOTEL · {formatFeet(station.elevM)} · {kmToMi(station.distanceKm).toFixed(1)} mi away
+            {station.name} SNOTEL · {formatElevation(station.elevM, units)} · {formatDistance(station.distanceKm, units)} away
           </CardDescription>
         )}
       </CardHeader>
@@ -413,7 +456,7 @@ function ObservedCard({ conditions }: { conditions: Conditions | null }) {
                   <TableHead>Day</TableHead>
                   <TableHead className="text-right">Depth</TableHead>
                   <TableHead className="text-right">Change</TableHead>
-                  <TableHead className="text-right">Precip</TableHead>
+                  <TableHead className="hidden text-right sm:table-cell">Precip</TableHead>
                   <TableHead className="text-right">Low / high</TableHead>
                 </TableRow>
               </TableHeader>
@@ -422,18 +465,18 @@ function ObservedCard({ conditions }: { conditions: Conditions | null }) {
                   <TableRow key={d.date}>
                     <TableCell>{dayFormat.format(new Date(`${d.date}T00:00:00Z`))}</TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {d.depthCm == null ? "–" : inches(cmToIn(d.depthCm))}
+                      {d.depthCm == null ? "–" : formatSnow(d.depthCm, units)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {d.change == null ? "–" : `${d.change > 0 ? "+" : d.change < 0 ? "−" : ""}${Math.abs(d.change)} in`}
+                      {d.change == null ? "–" : formatSnowChange(d.change, units)}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {d.precipMm == null ? "–" : inches(mmToIn(d.precipMm), 2)}
+                    <TableCell className="hidden text-right tabular-nums sm:table-cell">
+                      {d.precipMm == null ? "–" : formatPrecip(d.precipMm, units)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {d.tminC == null || d.tmaxC == null
                         ? "–"
-                        : `${Math.round(cToF(d.tminC))}° / ${Math.round(cToF(d.tmaxC))}°F`}
+                        : formatTempRange(d.tminC, d.tmaxC, units)}
                     </TableCell>
                   </TableRow>
                 ))}

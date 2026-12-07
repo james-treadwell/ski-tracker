@@ -42,6 +42,7 @@ export default function MethodologyPage() {
         <p className="text-muted-foreground">
           Snowcast gives each Colorado resort a snow forecast at three elevations (base, mid-mountain and summit). It
           combines several weather models into one number, then shows a range for how much more or less could fall.
+          Numbers show in inches and °F by default; switch to centimetres and °C at the top of any page.
         </p>
       </header>
 
@@ -75,9 +76,9 @@ export default function MethodologyPage() {
         <ol className="flex list-decimal flex-col gap-3 pl-5">
           <li>
             <strong>Rain or snow.</strong> We estimate the snow level, the elevation below which precipitation falls as
-            rain. It sits about 1,000 ft below the freezing level. For models that don&apos;t report a freezing level,
-            we estimate it from the temperature at that spot. Precipitation counts fully as snow 500 ft or more above
-            the snow level and fully as rain 500 ft or more below it, with a mix in between. This is why base and
+            rain. It sits about 1,000 ft (300 m) below the freezing level. For models that don&apos;t report a freezing level,
+            we estimate it from the temperature at that spot. Precipitation counts fully as snow 500 ft (150 m) or
+            more above the snow level and fully as rain 500 ft or more below it, with a mix in between. This is why base and
             summit can get very different totals from the same storm.
           </li>
           <li>
@@ -89,8 +90,9 @@ export default function MethodologyPage() {
           </li>
           <li>
             <strong>Water into snow.</strong> Colder snow is fluffier, so the same water makes more snow. We use the
-            warmest temperature the snow falls through on its way down: about 8 inches of snow per inch of water near
-            freezing, 12 at 28 °F, 20 at 14 °F and 25 at 5 °F.
+            warmest temperature the snow falls through on its way down. Snow is about 8 times as deep as its water
+            near freezing (32 °F, 0 °C), 12 times at 28 °F (−2 °C), 20 times at 14 °F (−10 °C) and 25 times at
+            5 °F (−15 °C).
           </li>
           <li>
             <strong>Range.</strong> The headline number is the most likely amount (the median). The range runs from

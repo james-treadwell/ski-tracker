@@ -29,6 +29,7 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | Home page: resorts ranked by 72 h snow, range, Powder badge | ✅ |
 | Resort pages: totals, hourly chart, bands, model comparison, NWS discussion, SNOTEL | ✅ |
 | Methodology page; Open-Meteo CC BY 4.0 credit in the footer of every page | ✅ |
+| US units by default with a metric toggle (cookie); phone layout checked at 390 px | ✅ |
 | Avalanche danger, resort snow reports | ⏳ Tables exist; no ingest yet |
 
 Known gaps:
@@ -168,7 +169,10 @@ lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
 lib/jobs/blend.ts             Blend loader and blended_forecast writer
 lib/blend/                    Blend math (pure, unit-tested)
 lib/queries.ts                Cached read queries for pages and the read API
-lib/format.ts                 Display units and text (cm → in, m → ft, "likely 8 in (5–12)")
+lib/units.ts                  Unit conversions and the units cookie (data stays metric)
+lib/units-server.ts           getUnits(): reads the cookie (call inside <Suspense>)
+lib/format.ts                 Display text in the reader's units ("likely 8 in (5–12)")
+app/actions.ts                setUnits Server Action behind the toggle
 components/ui/                shadcn/ui components (base-nova)
 components/hourly-snow-chart.tsx  Recharts snowfall + snow level chart (client component)
 app/resorts/[slug]/           Resort page (prerendered for every resort)
