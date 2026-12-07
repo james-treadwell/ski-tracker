@@ -5,6 +5,7 @@
  * Every query is cached ('use cache') and tagged. Jobs expire the tags when the data changes:
  *   - "forecast": short-range, after each blend (hourly)
  *   - "conditions": observations, after SNOTEL (daily)
+ *   - "nws": nws, after the forecast discussions (every 3 h)
  * cacheLife is only a backstop in case a revalidation is missed.
  */
 import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
@@ -17,6 +18,7 @@ import {
   blendedForecast,
   forecastPoints,
   modelSkill,
+  nwsDiscussions,
   observations,
   resortReports,
   resorts,
@@ -27,6 +29,7 @@ import { currentHourS, loadEnsemble, loadSeries } from './jobs/blend';
 
 export const FORECAST_TAG = 'forecast';
 export const CONDITIONS_TAG = 'conditions';
+export const NWS_TAG = 'nws';
 
 /** Days of SNOTEL history returned by getResortConditions. */
 const CONDITIONS_DAYS = 14;
@@ -64,7 +67,7 @@ const periodColumns = {
 
 async function resortBySlug(slug: string) {
   const [resort] = await db
-    .select({ id: resorts.id, avyCenterId: resorts.avyCenterId, info: resortInfo })
+    .select({ id: resorts.id, avyCenterId: resorts.avyCenterId, nwsOffice: resorts.nwsOffice, info: resortInfo })
     .from(resorts)
     .where(eq(resorts.slug, slug))
     .limit(1);
@@ -117,6 +120,75 @@ export async function getResorts() {
   return {
     computedAt: latest(rows.flatMap((r) => (r.computedAt ? [r.computedAt] : []))),
     resorts: [...out.values()].map(({ resort, bands }) => ({ ...resort, bands: [...bands.values()].sort(byBand) })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Home page
+// ---------------------------------------------------------------------------
+
+/** The band a resort is ranked and headlined by. The ensemble range is computed there too. */
+export const HEADLINE_BAND = 'mid' as const;
+/** A "Powder" day: at least 6 in (15.24 cm) in the next 24 h at the headline band. */
+export const POWDER_24H_CM = 6 * 2.54;
+
+/**
+ * Every resort with its 24 h and 72 h blend per band, ranked by 72 h P50 at the headline band (most
+ * snow first; resorts without a blend last, then A–Z).
+ */
+export async function getResortRankings() {
+  'use cache';
+  cacheTag(FORECAST_TAG);
+  cacheLife('hours');
+
+  const rows = await db
+    .select({
+      resortId: resorts.id,
+      resort: resortInfo,
+      band: forecastPoints.band,
+      elevM: forecastPoints.elevM,
+      computedAt: blendedForecast.computedAt,
+      period: blendedForecast.period,
+      range: { p10Cm: blendedForecast.snowP10Cm, p50Cm: blendedForecast.snowP50Cm, p90Cm: blendedForecast.snowP90Cm },
+    })
+    .from(resorts)
+    .innerJoin(forecastPoints, eq(forecastPoints.resortId, resorts.id))
+    .leftJoin(
+      blendedForecast,
+      and(eq(blendedForecast.pointId, forecastPoints.id), inArray(blendedForecast.period, ['24h', '72h'])),
+    );
+
+  type Range = { p10Cm: number; p50Cm: number; p90Cm: number };
+  type Band = { band: (typeof rows)[number]['band']; elevM: number; next24h: Range | null; next72h: Range | null };
+  const byResort = new Map<number, { resort: (typeof rows)[number]['resort']; bands: Map<string, Band> }>();
+  for (const r of rows) {
+    const entry = byResort.get(r.resortId) ?? { resort: r.resort, bands: new Map<string, Band>() };
+    byResort.set(r.resortId, entry);
+    const band = entry.bands.get(r.band) ?? { band: r.band, elevM: r.elevM, next24h: null, next72h: null };
+    entry.bands.set(r.band, band);
+    const { p10Cm, p50Cm, p90Cm } = r.range ?? {};
+    if (p10Cm == null || p50Cm == null || p90Cm == null) continue;
+    if (r.period === '24h') band.next24h = { p10Cm, p50Cm, p90Cm };
+    if (r.period === '72h') band.next72h = { p10Cm, p50Cm, p90Cm };
+  }
+
+  const ranked = [...byResort.values()].map(({ resort, bands }) => {
+    const all = [...bands.values()].sort(byBand);
+    const headline = bands.get(HEADLINE_BAND) ?? null;
+    return {
+      ...resort,
+      bands: all,
+      next24h: headline?.next24h ?? null,
+      next72h: headline?.next72h ?? null,
+      powder: (headline?.next24h?.p50Cm ?? 0) >= POWDER_24H_CM,
+    };
+  });
+  ranked.sort(
+    (a, b) => (b.next72h?.p50Cm ?? -1) - (a.next72h?.p50Cm ?? -1) || a.name.localeCompare(b.name),
+  );
+  return {
+    computedAt: latest(rows.flatMap((r) => (r.computedAt ? [r.computedAt] : []))),
+    resorts: ranked,
   };
 }
 
@@ -290,4 +362,33 @@ export async function getResortConditions(slug: string) {
     reports,
     avalanche: { centerId: resort.avyCenterId, zones: avalanche },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Resort page
+// ---------------------------------------------------------------------------
+
+/** Every resort slug, for generateStaticParams. */
+export async function getResortSlugs() {
+  'use cache';
+  cacheTag(FORECAST_TAG);
+  cacheLife('hours');
+  return db.select({ slug: resorts.slug }).from(resorts).orderBy(asc(resorts.slug));
+}
+
+/** The latest Area Forecast Discussion from the resort's NWS office, or null if there is none. */
+export async function getResortDiscussion(slug: string) {
+  'use cache';
+  cacheTag(NWS_TAG);
+  cacheLife('hours');
+
+  const resort = await resortBySlug(slug);
+  if (!resort?.nwsOffice) return null;
+  const [afd] = await db
+    .select({ productId: nwsDiscussions.productId, office: nwsDiscussions.office, issuedAt: nwsDiscussions.issuedAt, text: nwsDiscussions.text })
+    .from(nwsDiscussions)
+    .where(eq(nwsDiscussions.office, resort.nwsOffice))
+    .orderBy(desc(nwsDiscussions.issuedAt))
+    .limit(1);
+  return afd ?? null;
 }
