@@ -26,6 +26,7 @@ import {
 import { fetchDailyObservations } from '../sources/snotel';
 import { revalidateTag } from 'next/cache';
 import { CONDITIONS_TAG, FORECAST_TAG, NWS_TAG } from '../queries';
+import { writeSkill } from '../verify/skill';
 import { runBlend } from './blend';
 import { pruneRawHourly, rollupDaily } from './rollup';
 import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
@@ -189,17 +190,21 @@ export async function nws(): Promise<RunSummary[]> {
 
 /**
  * Daily: SNOTEL values and avalanche danger (then the "conditions" cache tag is expired), then the
- * rollup of raw hourly output into forecast_daily_by_model, then the prune of raw rows from runs
- * fetched more than 48 h ago. The prune only runs if the rollup succeeded, so raw rows are never
- * deleted before they've been rolled up.
+ * rollup of raw hourly output into forecast_daily_by_model, then verification (model_skill and each
+ * resort's bias ratio over the last 30 days), then the prune of raw rows from runs fetched more than
+ * 48 h ago. The prune only runs if the rollup succeeded, so raw rows are never deleted before they've
+ * been rolled up. Verification runs either way: older daily rows are still worth scoring.
  */
 export async function dailyObservations(): Promise<RunSummary[]> {
   const fetched = await Promise.all([ingestSnotel(), ingestAvalanche()]);
   if (fetched.some((r) => r.status === 'ok')) revalidateTag(CONDITIONS_TAG, { expire: 0 });
   const rollup = await trackRun({ source: 'rollup-daily' }, async () => ({ rows: await rollupDaily() }));
-  if (rollup.status !== 'ok') return [...fetched, rollup];
+  const verify = await trackRun({ source: 'verify' }, async () => ({ rows: await writeSkill() }));
+  // The resort page's model table shows model_skill.
+  if (verify.status === 'ok') revalidateTag(FORECAST_TAG, { expire: 0 });
+  if (rollup.status !== 'ok') return [...fetched, rollup, verify];
   const prune = await trackRun({ source: 'prune-hourly' }, async () => ({ rows: await pruneRawHourly() }));
-  return [...fetched, rollup, prune];
+  return [...fetched, rollup, verify, prune];
 }
 
 /** Re-fetches the last few days for every linked station and upserts, so late QC corrections overwrite. */

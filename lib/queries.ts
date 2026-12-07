@@ -263,8 +263,8 @@ export async function getResortModels(slug: string) {
   return {
     resort: resort.info,
     validFrom: new Date(startS * 1000),
-    // Until verification fills model_skill, the blend uses the starting weights.
-    weights: { source: skill.length ? 'model_skill' : 'starting', starting: STARTING_WEIGHTS },
+    // The blend doesn't read model_skill yet: it uses the starting weights (and no bias ratio).
+    weights: { source: 'starting' as 'starting' | 'model_skill', starting: STARTING_WEIGHTS },
     skill,
     bands: points.map((p) => ({
       band: p.band,

@@ -11,7 +11,9 @@
  * of band barely matters; picking the nearest keeps it honest when it does.
  *
  * Error = forecast − observed (positive = the model was too wet). Lead = valid day − init date, in
- * days. Days where both are near zero are skipped: there are far more dry days than snowy ones, and
+ * days. The lead bucket comes from forecast_daily_by_model.lead_days instead (day 1 = the first full
+ * SNOTEL day after the run's init time): valid day − init date is 0 for a 00Z run's first day but 1
+ * for a 12Z run's, so it can't tell "first day" from "second day" on its own. Days where both are near zero are skipped: there are far more dry days than snowy ones, and
  * counting them would make every model look skilled.
  *
  * Both sides use the SNOTEL day (D 08:00Z to D+1 08:00Z), so valid_date joins straight to
@@ -19,6 +21,7 @@
  */
 import { and, eq, gte, inArray, isNotNull, lte } from 'drizzle-orm';
 import { db } from '../db/client';
+import { type LeadBucket } from '../blend/weights';
 import { forecastDailyByModel, forecastPoints, observations, resortStations, snotelStations } from '../db/schema';
 
 /** A station day counts as snow only if its max temperature stayed at or below this (°C). */
@@ -88,7 +91,18 @@ export interface DailyForecast {
   model: string;
   initDate: string;
   validDate: string;
+  /** forecast_daily_by_model.lead_days: 1 = first full SNOTEL day after init. */
+  forecastDay: number;
   sweMm: number | null;
+}
+
+/** model_skill bucket for a forecast day (1-based); null past day 10. */
+export function bucketForDay(day: number): LeadBucket | null {
+  if (day === 1) return 'd1';
+  if (day >= 2 && day <= 3) return 'd2-3';
+  if (day >= 4 && day <= 7) return 'd4-7';
+  if (day >= 8 && day <= 10) return 'd8-10';
+  return null;
 }
 
 export interface ScoredDay {
@@ -98,6 +112,7 @@ export interface ScoredDay {
   validDate: string;
   /** validDate − initDate, in days. */
   leadDays: number;
+  leadBucket: LeadBucket;
   forecastMm: number;
   observedMm: number;
   /** forecast − observed. */
@@ -109,7 +124,8 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T
 
 /**
  * One error per forecast whose day has a cold-day observation. Skips forecasts without SWE (NWS
- * gridpoints carry snowfall only), days where both sides are near zero, and negative leads.
+ * gridpoints carry snowfall only), days where both sides are near zero, negative leads, and days
+ * past day 10.
  */
 export function scoreDays(
   forecasts: readonly DailyForecast[],
@@ -124,13 +140,15 @@ export function scoreDays(
     if (!o) continue;
     if (f.sweMm < nearZeroMm && o.precipMm < nearZeroMm) continue;
     const leadDays = daysBetween(f.initDate, f.validDate);
-    if (leadDays < 0) continue;
+    const leadBucket = bucketForDay(f.forecastDay);
+    if (leadDays < 0 || !leadBucket) continue;
     out.push({
       resortId: f.resortId,
       model: f.model,
       initDate: f.initDate,
       validDate: f.validDate,
       leadDays,
+      leadBucket,
       forecastMm: f.sweMm,
       observedMm: o.precipMm,
       errorMm: f.sweMm - o.precipMm,
@@ -144,8 +162,11 @@ export function scoreDays(
 // Database
 // ---------------------------------------------------------------------------
 
-/** Errors for every valid day in [from, to] (YYYY-MM-DD, inclusive, SNOTEL days). */
-export async function scoreWindow(from: string, to: string): Promise<ScoredDay[]> {
+/**
+ * Errors for every valid day in [from, to] (YYYY-MM-DD, inclusive, SNOTEL days). Pass nearZeroMm = 0
+ * to keep days where both sides are dry (totals don't need the skip; MAE does).
+ */
+export async function scoreWindow(from: string, to: string, nearZeroMm = NEAR_ZERO_MM): Promise<ScoredDay[]> {
   const [links, points, stationDays] = await Promise.all([
     db
       .select({ resortId: resortStations.resortId, weight: resortStations.weight, elevM: snotelStations.elevM })
@@ -183,6 +204,7 @@ export async function scoreWindow(from: string, to: string): Promise<ScoredDay[]
       model: forecastDailyByModel.model,
       initDate: forecastDailyByModel.initDate,
       validDate: forecastDailyByModel.validDate,
+      forecastDay: forecastDailyByModel.leadDays,
       sweMm: forecastDailyByModel.sweMm,
     })
     .from(forecastDailyByModel)
@@ -198,5 +220,6 @@ export async function scoreWindow(from: string, to: string): Promise<ScoredDay[]
   return scoreDays(
     forecasts.map(({ pointId, ...f }) => ({ ...f, resortId: resortOfPoint.get(pointId)! })),
     observedDays(stationDays),
+    nearZeroMm,
   );
 }
