@@ -15,6 +15,10 @@ const RUN_LOOKBACK_H = 48;
 /** NBM's hourly short-range run stops at 48 h; a run reaching past this is a long-range one. */
 const SHORT_RANGE_H = 72;
 
+/** `AND <column> IN (...)` when ids are given; nothing (all rows) when they aren't. */
+const inIds = (column: string, ids?: readonly number[]) =>
+  ids ? sql`AND ${sql.raw(column)} IN (${sql.join(ids.length ? ids.map((id) => sql`${id}`) : [sql`NULL`], sql`, `)})` : sql``;
+
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 /**
@@ -22,7 +26,7 @@ const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
  * the latest one plus the latest that reaches past 72 h, so NBM's 48 h hourly run doesn't hide its
  * 11-day run's later hours.
  */
-async function loadSeries(startS: number): Promise<Map<number, ModelSeries[]>> {
+export async function loadSeries(startS: number, pointIds?: readonly number[]): Promise<Map<number, ModelSeries[]>> {
   const from = new Date(startS * 1000).toISOString();
   const to = new Date((startS + HORIZON_H * 3600) * 1000).toISOString();
   const { rows } = await db.execute(sql`
@@ -51,6 +55,7 @@ async function loadSeries(startS: number): Promise<Map<number, ModelSeries[]>> {
       JOIN runs r ON r.id = f.run_id
       WHERE f.run_id IN (SELECT id FROM latest UNION SELECT id FROM latest_long)
         AND f.valid_time > ${from}::timestamptz AND f.valid_time <= ${to}::timestamptz
+        ${inIds('f.point_id', pointIds)}
       ORDER BY f.point_id, r.model, f.valid_time, r.issued DESC, r.id DESC
     )
     SELECT point_id, model,
@@ -82,8 +87,8 @@ async function loadSeries(startS: number): Promise<Map<number, ModelSeries[]>> {
   return byPoint;
 }
 
-/** Each ensemble's latest run, by resort (the ensemble is fetched at the mid point only). */
-async function loadEnsemble(startS: number): Promise<Map<number, EnsembleWindow[]>> {
+/** Each ensemble's latest run (optionally for some resorts), by resort (the ensemble is fetched at the mid point only). */
+export async function loadEnsemble(startS: number, resortIds?: readonly number[]): Promise<Map<number, EnsembleWindow[]>> {
   const from = new Date((startS - 6 * 3600) * 1000).toISOString();
   const { rows } = await db.execute(sql`
     WITH latest AS (
@@ -97,6 +102,7 @@ async function loadEnsemble(startS: number): Promise<Map<number, EnsembleWindow[
     FROM ensemble_6h e
     JOIN forecast_points p ON p.id = e.point_id
     WHERE e.run_id IN (SELECT id FROM latest) AND e.valid_start > ${from}::timestamptz
+      ${inIds('p.resort_id', resortIds)}
       AND e.swe_p10 IS NOT NULL AND e.swe_p50 IS NOT NULL AND e.swe_p90 IS NOT NULL
   `);
 
