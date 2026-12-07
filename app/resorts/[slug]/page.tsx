@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink, Mountain } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -77,6 +77,17 @@ const CONFIDENCE_VARIANT = { High: "default", Medium: "secondary", Low: "outline
   "default" | "secondary" | "outline"
 >;
 const OBSERVED_DAYS = 7;
+/** North American Public Avalanche Danger Scale, with its standard colors. */
+const AVY_DANGER = {
+  1: { label: "Low", color: "#50b848" },
+  2: { label: "Moderate", color: "#fff200" },
+  3: { label: "Considerable", color: "#f7941e" },
+  4: { label: "High", color: "#ed1c24" },
+  5: { label: "Extreme", color: "#231f20" },
+} as const satisfies Record<number, { label: string; color: string }>;
+const AVY_CENTER: Record<string, { name: string; url: string }> = {
+  CAIC: { name: "CAIC", url: "https://avalanche.state.co.us/" },
+};
 const AFD_EXCERPT_CHARS = 600;
 
 const afdUrl = (office: string) =>
@@ -146,6 +157,7 @@ async function ResortBody({ slug }: { slug: string }) {
         {formatElevationRange(resort.baseElevM, resort.summitElevM, units)}
         {forecast.computedAt && <> · Updated {updated.format(forecast.computedAt)}</>}
       </p>
+      <AvalancheDanger rating={conditions?.avalanche ?? null} timeZone={tz} />
 
       {forecast.bands.length === 0 ? (
         <p className="text-muted-foreground">No forecast points for this resort yet.</p>
@@ -193,6 +205,37 @@ function ResortSkeleton() {
 }
 
 // ---------------------------------------------------------------------------
+
+/** Today's backcountry danger for the zone around the resort; nothing if there's no rating for today. */
+function AvalancheDanger({ rating, timeZone }: { rating: Conditions["avalanche"]; timeZone: string }) {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  if (!rating || rating.date !== today || !(rating.level in AVY_DANGER)) return null;
+  const danger = AVY_DANGER[rating.level as keyof typeof AVY_DANGER];
+  const center = AVY_CENTER[rating.centerId] ?? { name: rating.centerId, url: "https://avalanche.org/" };
+  return (
+    <p className="-mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm sm:-mt-6">
+      <Mountain className="size-4 text-muted-foreground" aria-hidden />
+      <span className="text-muted-foreground">Backcountry avalanche danger today:</span>
+      <span className="flex items-center gap-1.5 font-medium">
+        <span
+          className="inline-block size-3 rounded-sm ring-1 ring-foreground/20"
+          style={{ backgroundColor: danger.color }}
+          aria-hidden
+        />
+        {rating.level} – {danger.label}
+      </span>
+      <a
+        href={center.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+      >
+        {center.name} forecast
+        <ExternalLink className="size-3.5" aria-hidden />
+      </a>
+    </p>
+  );
+}
 
 function ConfidenceBadge({ confidence }: { confidence: number | null }) {
   const level = confidenceLevel(confidence);

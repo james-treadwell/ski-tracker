@@ -67,7 +67,7 @@ const periodColumns = {
 
 async function resortBySlug(slug: string) {
   const [resort] = await db
-    .select({ id: resorts.id, avyCenterId: resorts.avyCenterId, nwsOffice: resorts.nwsOffice, info: resortInfo })
+    .select({ id: resorts.id, avyCenterId: resorts.avyCenterId, avyZone: resorts.avyZone, nwsOffice: resorts.nwsOffice, info: resortInfo })
     .from(resorts)
     .where(eq(resorts.slug, slug))
     .limit(1);
@@ -293,8 +293,8 @@ export async function getResortModels(slug: string) {
 
 /**
  * Observed conditions: the resort's SNOTEL stations with their last 14 days, the latest resort
- * reports, and the avalanche danger for the resort's forecast center on its latest day. Null for an
- * unknown slug.
+ * reports, and the latest avalanche danger rating for the zone covering the resort (null if none,
+ * check its date before calling it today's). Null for an unknown slug.
  */
 export async function getResortConditions(slug: string) {
   'use cache';
@@ -343,16 +343,13 @@ export async function getResortConditions(slug: string) {
       .where(eq(resortReports.resortId, resort.id))
       .orderBy(desc(resortReports.reportedAt))
       .limit(5),
-    resort.avyCenterId
+    resort.avyCenterId && resort.avyZone
       ? db
-          .select({ zone: avalancheDanger.zone, date: avalancheDanger.date, level: avalancheDanger.level })
+          .select({ centerId: avalancheDanger.avyCenterId, zone: avalancheDanger.zone, date: avalancheDanger.date, level: avalancheDanger.level })
           .from(avalancheDanger)
-          .where(
-            and(
-              eq(avalancheDanger.avyCenterId, resort.avyCenterId),
-              eq(avalancheDanger.date, sql`(SELECT max(${avalancheDanger.date}) FROM ${avalancheDanger} WHERE ${avalancheDanger.avyCenterId} = ${resort.avyCenterId})`),
-            ),
-          )
+          .where(and(eq(avalancheDanger.avyCenterId, resort.avyCenterId), eq(avalancheDanger.zone, resort.avyZone)))
+          .orderBy(desc(avalancheDanger.date))
+          .limit(1)
       : Promise.resolve([]),
   ]);
 
@@ -360,7 +357,7 @@ export async function getResortConditions(slug: string) {
     resort: resort.info,
     stations: stations.map((s) => ({ ...s, days: obs.filter((o) => o.triplet === s.triplet).map((o) => o.day) })),
     reports,
-    avalanche: { centerId: resort.avyCenterId, zones: avalanche },
+    avalanche: avalanche.at(0) ?? null,
   };
 }
 

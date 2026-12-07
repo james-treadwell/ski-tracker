@@ -43,7 +43,13 @@ export const resorts = pgTable('resorts', {
   nwsOffice: text('nws_office'),
   nwsGridX: integer('nws_grid_x'),
   nwsGridY: integer('nws_grid_y'),
+  /** Set by the daily observations job: the avalanche.org center and map-layer zone covering the resort. */
   avyCenterId: text('avy_center_id'),
+  /**
+   * The map-layer feature id. CAIC regroups its small zones into rated areas every day, and each
+   * area is identified by one member zone's id, so this can change from day to day.
+   */
+  avyZone: text('avy_zone'),
 });
 
 /** 3 per resort; elevation is passed to Open-Meteo for downscaling. */
@@ -271,7 +277,7 @@ export const nwsDiscussions = pgTable(
   (t) => [index('nws_discussions_office_issued_idx').on(t.office, t.issuedAt)],
 );
 
-/** Optional badge. */
+/** Highest danger rating of the day per map-layer zone (see resorts.avyZone). */
 export const avalancheDanger = pgTable(
   'avalanche_danger',
   {

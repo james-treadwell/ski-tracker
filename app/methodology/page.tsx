@@ -68,6 +68,12 @@ export default function MethodologyPage() {
             We link each resort to up to three nearby stations and show what they measured: snow depth, water content,
             precipitation and temperature.
           </li>
+          <li>
+            <strong>Avalanche danger.</strong> The Colorado Avalanche Information Center&apos;s daily rating for the
+            backcountry around each resort, from 1 (Low) to 5 (Extreme), via avalanche.org. It describes terrain
+            outside the ski area&apos;s boundaries, not the groomed runs. Read the full CAIC forecast before
+            heading out.
+          </li>
         </ul>
       </Section>
 
@@ -134,7 +140,7 @@ export default function MethodologyPage() {
               <TableCell>Every 3 hours</TableCell>
             </TableRow>
             <TableRow>
-              <TableCell>SNOTEL observations</TableCell>
+              <TableCell>SNOTEL observations and avalanche danger</TableCell>
               <TableCell>Once a day, around 9 AM Mountain time</TableCell>
             </TableRow>
           </TableBody>
@@ -181,6 +187,17 @@ export default function MethodologyPage() {
             Snow observations from{" "}
             <a href="https://nwcc-apps.sc.egov.usda.gov/imap/" className={link}>
               USDA NRCS SNOTEL
+            </a>
+            .
+          </li>
+          <li>
+            Avalanche danger from the{" "}
+            <a href="https://avalanche.state.co.us/" className={link}>
+              Colorado Avalanche Information Center
+            </a>
+            , via{" "}
+            <a href="https://avalanche.org/" className={link}>
+              avalanche.org
             </a>
             .
           </li>
