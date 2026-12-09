@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { aggregateEnsemble6h, fetchEnsemble, fetchEnsembleMany, fetchForecast, fetchForecastMany, percentile } from './openMeteo';
+import { aggregateEnsemble6h, callWeight, fetchEnsemble, fetchEnsembleMany, fetchForecast, fetchForecastMany, percentile } from './openMeteo';
 
 const H = 3600;
 const T0 = Date.UTC(2026, 11, 3) / 1000; // 2026-12-03T00:00Z
@@ -107,11 +107,12 @@ describe('fetchForecast', () => {
 
   it('sends forecast_hours instead of forecast_days when given', async () => {
     const fetch = mockFetch(body(['gfs_global'], () => 3));
-    const res = await fetchForecast(point, ['gfs'], { forecastHours: 48 });
+    const meter = vi.fn();
+    await fetchForecast(point, ['gfs'], { forecastHours: 48 }, meter);
     const params = new URL(fetch.mock.calls[0][0]).searchParams;
     expect(params.get('forecast_hours')).toBe('48');
     expect(params.has('forecast_days')).toBe(false);
-    expect(res.callWeight).toBe(1);
+    expect(meter.mock.calls).toEqual([[1]]); // 6 variables, 1 location
   });
 
   it('reads unsuffixed keys when a single model is requested', async () => {
@@ -161,9 +162,11 @@ describe('fetchEnsemble', () => {
     for (let m = 1; m <= 4; m++) hourly[`precipitation_member${String(m).padStart(2, '0')}`] = time.map(() => 1);
     const fetch = mockFetch({ latitude: 0, longitude: 0, elevation: 3001, hourly_units: { precipitation: 'mm' }, hourly });
 
-    const res = await fetchEnsemble(point, ['gefs', 'geps']);
+    const meter = vi.fn();
+    const res = await fetchEnsemble(point, ['gefs', 'geps'], {}, meter);
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(res.callWeight).toBeCloseTo(2 * (16 / 14), 10); // 5 series each → 1 call × 16/14 days
+    // Billed by the model's member count (31, 21), not what this mock returns; 16 days → × 16/14.
+    expect(meter.mock.calls.map(([w]) => w)).toEqual([3.1 * (16 / 14), 2.1 * (16 / 14)]);
     expect(res.byModel.gefs[0]).toEqual({
       validStart: new Date(T0 * 1000),
       sweP10: 6,
@@ -194,15 +197,16 @@ describe('multi-location requests', () => {
   it('sends all points in one request and maps results back by location_id', async () => {
     // Deliberately out of order: the first element has no location_id (index 0).
     const fetch = mockFetchSequence([[loc(2475, -2), loc(3527, -12, 2), loc(3001, -7, 1)], 200]);
-    const res = await fetchForecastMany(pts, ['gfs'], { forecastDays: 10 });
+    const meter = vi.fn();
+    const res = await fetchForecastMany(pts, ['gfs'], { forecastDays: 10 }, meter);
 
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(meter.mock.calls).toEqual([[3]]); // one call per location
     const params = new URL(fetch.mock.calls[0][0]).searchParams;
     expect(params.get('latitude')).toBe('39.64,39.64,39.64');
     expect(params.get('elevation')).toBe('2475,3001,3527');
     expect(res.map((r) => r.elevationM)).toEqual([2475, 3001, 3527]);
     expect(res.map((r) => r.byModel.gfs[0].tempC)).toEqual([-2, -7, -12]);
-    expect(res.every((r) => r.callWeight === 1)).toBe(true);
   });
 
   it('rejects a response with the wrong number of locations', async () => {
@@ -247,6 +251,14 @@ describe('retries', () => {
     expect(delays[1]).toBeGreaterThanOrEqual(4000);
   });
 
+  it('charges every attempt to the budget, retries included', async () => {
+    instantSleep();
+    mockFetchSequence([busy, 429], [ok, 200]);
+    const meter = vi.fn();
+    await fetchEnsemble(point, ['ecmwf_ens'], { forecastDays: 10 }, meter);
+    expect(meter.mock.calls).toEqual([[5.1], [5.1]]);
+  });
+
   it('honours Retry-After', async () => {
     const delays = instantSleep();
     mockFetchSequence([busy, 429, { 'retry-after': '7' }], [ok, 200]);
@@ -260,5 +272,19 @@ describe('retries', () => {
     await expect(fetchEnsemble(point, ['gefs'])).rejects.toThrow(/429: Too many concurrent requests \(gave up after \d attempts\)/);
     expect(delays.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(30_000);
     expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('callWeight (Open-Meteo docs formula)', () => {
+  it('is one call per location up to 10 series and 14 days', () => {
+    expect(callWeight({ series: 6, days: 10, locations: 1 })).toBe(1);
+    expect(callWeight({ series: 10, days: 14, locations: 60 })).toBe(60);
+  });
+
+  it('scales with series, and with days only once series pass one call', () => {
+    expect(callWeight({ series: 51, days: 10, locations: 1 })).toBeCloseTo(5.1);
+    expect(callWeight({ series: 20, days: 28, locations: 1 })).toBe(4);
+    // Few series over a long range still fit in one call: max(0.6, 16/14 × 0.6) < 1.
+    expect(callWeight({ series: 6, days: 16, locations: 1 })).toBe(1);
   });
 });
