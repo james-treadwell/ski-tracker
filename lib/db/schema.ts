@@ -253,6 +253,17 @@ export const resortReports = pgTable(
   (t) => [index('resort_reports_resort_reported_idx').on(t.resortId, t.reportedAt)],
 );
 
+/**
+ * Open alert conditions (lib/alerts.ts), so a problem emails once, reminds every few hours and sends
+ * one "resolved" email, instead of emailing on every job run. A row is deleted when its problem clears.
+ */
+export const alertState = pgTable('alert_state', {
+  key: text('key').primaryKey(), // e.g. "job:short-range", "blend-stale"
+  openedAt: tstz('opened_at').notNull(),
+  lastSentAt: tstz('last_sent_at').notNull(),
+  summary: text('summary').notNull(),
+});
+
 /** Rolling 30-day scores that set blend weights. */
 export const modelSkill = pgTable(
   'model_skill',
