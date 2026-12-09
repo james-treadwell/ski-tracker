@@ -3,6 +3,7 @@
  *
  * - job:<name>   a run in this job failed, or the job crashed. Cleared by this job's next clean run.
  * - blend-stale  the newest blended_forecast row is over 3 hours old. Checked and cleared by any job.
+ * - extra checks a route passes in (e.g. the Open-Meteo budget, from the daily job).
  *
  * Each problem emails once when it starts, again every REMIND_H hours while it lasts, and once when it
  * clears; everything from one job run goes in a single email. alert_state remembers what's open.
@@ -45,6 +46,12 @@ export interface OpenAlert {
 export type AlertItem =
   | { kind: 'new' | 'reminder'; problem: Problem; openedAt: Date }
   | { kind: 'resolved'; key: string; summary: string; openedAt: Date };
+
+/** A route-specific check; its key is only opened and resolved by routes that run it. */
+export interface AlertCheck {
+  key: string;
+  check: (now: Date) => Promise<Problem | null>;
+}
 
 export const jobKey = (job: string) => `job:${job}`;
 export const BLEND_STALE_KEY = 'blend-stale';
@@ -158,14 +165,31 @@ async function sendEmail(subject: string, text: string): Promise<boolean> {
  * Check one finished job (or crash) and the blend's age, and email what changed. Never throws.
  * Returns the items emailed, for the job response and tests.
  */
-export async function checkAlerts(job: string, runs: readonly RunSummary[], crash?: unknown, now = new Date()): Promise<AlertItem[]> {
+export async function checkAlerts(
+  job: string,
+  runs: readonly RunSummary[],
+  crash?: unknown,
+  checks: readonly AlertCheck[] = [],
+  now = new Date(),
+): Promise<AlertItem[]> {
   try {
-    const scope = [jobKey(job), BLEND_STALE_KEY];
+    // A check that throws is left out of scope, so it neither opens nor resolves its alert.
+    const extra = await Promise.all(
+      checks.map((c) =>
+        c.check(now).then(
+          (problem) => ({ key: c.key, problem, ok: true }),
+          (err) => (console.error(`[alerts] check ${c.key} failed:`, err), { key: c.key, problem: null, ok: false }),
+        ),
+      ),
+    );
+    const scope = [jobKey(job), BLEND_STALE_KEY, ...extra.filter((e) => e.ok).map((e) => e.key)];
     const [[{ newest }], open] = await Promise.all([
       db.select({ newest: max(blendedForecast.computedAt) }).from(blendedForecast),
       db.select().from(alertState).where(inArray(alertState.key, scope)),
     ]);
-    const problems = [jobProblem(job, runs, crash), blendProblem(newest ?? null, now)].filter((p): p is Problem => p !== null);
+    const problems = [jobProblem(job, runs, crash), blendProblem(newest ?? null, now), ...extra.map((e) => e.problem)].filter(
+      (p): p is Problem => p !== null,
+    );
     for (const p of problems) console.error(`[alerts] ${p.summary}`);
 
     const items = decideAlerts(problems, open, scope, now);

@@ -16,6 +16,7 @@ import {
   type Health,
 } from "@/lib/admin/health";
 import { utcToZonedLocal } from "@/lib/admin/reports";
+import { OPEN_METEO_DAILY_LIMIT, OPEN_METEO_WARN_AT, openMeteoUsage } from "@/lib/budget";
 import { formatSnow } from "@/lib/format";
 import type { Units } from "@/lib/units";
 import { getUnits } from "@/lib/units-server";
@@ -96,12 +97,13 @@ async function AdminBody() {
   // below should wait for a real request.
   await connection();
   const now = new Date();
-  const [units, resorts, reports, statuses, runs] = await Promise.all([
+  const [units, resorts, reports, statuses, runs, usage] = await Promise.all([
     getUnits(),
     getResortOptions(),
     getRecentReports(REPORTS_SHOWN),
     getSourceStatuses(now),
     getRecentRuns(RUNS_SHOWN),
+    openMeteoUsage(now),
   ]);
 
   return (
@@ -118,7 +120,7 @@ async function AdminBody() {
         </Card>
         <RecentReports reports={reports} units={units} />
       </div>
-      <HealthCard statuses={statuses} now={now} />
+      <HealthCard statuses={statuses} now={now} callsToday={usage.total} />
       <RunsCard runs={runs} now={now} />
     </>
   );
@@ -176,8 +178,17 @@ function HealthBadge({ health }: { health: Health }) {
   );
 }
 
-function HealthCard({ statuses, now }: { statuses: Awaited<ReturnType<typeof getSourceStatuses>>; now: Date }) {
+function HealthCard({
+  statuses,
+  now,
+  callsToday,
+}: {
+  statuses: Awaited<ReturnType<typeof getSourceStatuses>>;
+  now: Date;
+  callsToday: number;
+}) {
   const problems = statuses.filter((s) => s.health !== "ok").length;
+  const overBudget = callsToday > OPEN_METEO_WARN_AT;
   return (
     <Card>
       <CardHeader>
@@ -185,6 +196,12 @@ function HealthCard({ statuses, now }: { statuses: Awaited<ReturnType<typeof get
         <CardDescription>
           {problems === 0 ? "Everything has succeeded on schedule." : `${problems} source${problems === 1 ? "" : "s"} need a look.`}{" "}
           Stale means a success is overdue by more than one run.
+          <span className={`mt-1 block tabular-nums ${overBudget ? "font-medium text-destructive" : ""}`}>
+            Open-Meteo today (UTC): {callsToday.toLocaleString("en-US")} of {OPEN_METEO_DAILY_LIMIT.toLocaleString("en-US")} calls
+            {overBudget
+              ? `, over the ${OPEN_METEO_WARN_AT.toLocaleString("en-US")} warning level; short-range is skipping odd hours.`
+              : ` (warning above ${OPEN_METEO_WARN_AT.toLocaleString("en-US")}).`}
+          </span>
         </CardDescription>
       </CardHeader>
       <CardContent>

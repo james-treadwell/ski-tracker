@@ -37,6 +37,11 @@ export const ENSEMBLE_MODELS = {
   geps: 'gem_global', // 21 members
 } as const;
 export type EnsembleModel = keyof typeof ENSEMBLE_MODELS;
+/**
+ * Series Open-Meteo bills per ensemble request (control + members), from the docs page's table.
+ * That table has no entry for `gem_global` and would count it as 1; 21 is what the response holds.
+ */
+export const ENSEMBLE_MEMBERS: Record<EnsembleModel, number> = { gefs: 31, ecmwf_ens: 51, icon_eps: 40, geps: 21 };
 export const ALL_ENSEMBLE_MODELS = Object.keys(ENSEMBLE_MODELS) as EnsembleModel[];
 
 /**
@@ -147,9 +152,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Retry-After, until RETRY_BUDGET_MS of waiting is used. Open-Meteo answers busy periods (around
  * 00Z/12Z and on the hour) with "429: Too many concurrent requests", which clears within seconds.
  */
-async function getJson(url: string): Promise<unknown> {
+async function getJson(url: string, onAttempt?: () => void): Promise<unknown> {
   let waited = 0;
   for (let attempt = 1; ; attempt++) {
+    onAttempt?.(); // every attempt counts against the budget, retries and failures included
     let err: Error;
     let retryAfterMs: number | null = null;
     let res: Response | null = null;
@@ -181,8 +187,8 @@ const LocationMeta = z.object({ location_id: z.number().int().nonnegative().opti
  * array; each element after the first carries location_id (its index in the request). Returns the
  * parsed elements in request order.
  */
-async function getLocations<T>(url: string, count: number, schema: z.ZodType<T>): Promise<T[]> {
-  const body = await getJson(url);
+async function getLocations<T>(url: string, count: number, schema: z.ZodType<T>, onAttempt?: () => void): Promise<T[]> {
+  const body = await getJson(url, onAttempt);
   const items: unknown[] = Array.isArray(body) ? body : [body];
   if (items.length !== count) throw new Error(`Open-Meteo returned ${items.length} locations, expected ${count}`);
   const ordered = new Array<unknown>(count);
@@ -222,12 +228,21 @@ function baseParams(points: readonly ForecastPoint[], horizon: Horizon) {
 }
 
 /**
- * Approximate Open-Meteo call weight for the free-tier budget: a request counts as one call per
- * 10 variables (each model's copy of a variable counts) and per 14 days.
+ * Open-Meteo calls one request counts as, the same formula as the "equivalent to N calls" note on
+ * its docs pages (open-meteo-website, results-preview.svelte):
+ *
+ *   max(1, max(S / 10, days / 14 × S / 10)) × locations
+ *
+ * where S is variables × models (ensemble members count as models). So 10 series and 14 days fit in
+ * one call per location; past that, it scales.
  */
-export function estimateCallWeight(variables: number, forecastDays: number): number {
-  return Math.max(1, variables / 10) * Math.max(1, forecastDays / 14);
+export function callWeight({ series, days, locations }: { series: number; days: number; locations: number }): number {
+  const v = series / 10;
+  return Math.max(1, Math.max(v, (days / 14) * v)) * locations;
 }
+
+/** Called with each request attempt's weight in calls, as it's made. */
+export type CallMeter = (calls: number) => void;
 
 // ---------------------------------------------------------------------------
 // Deterministic forecast
@@ -252,25 +267,26 @@ export interface ForecastResult {
   byModel: Record<ForecastModel, HourlyForecast[]>;
   /** Elevation Open-Meteo used for downscaling (should equal point.elevM). */
   elevationM: number;
-  callWeight: number;
 }
 
 export async function fetchForecast(
   point: ForecastPoint,
   models: readonly ForecastModel[] = ALL_FORECAST_MODELS,
   horizon: Horizon = {},
+  meter?: CallMeter,
 ): Promise<ForecastResult> {
-  return (await fetchForecastMany([point], models, horizon))[0];
+  return (await fetchForecastMany([point], models, horizon, meter))[0];
 }
 
 /**
  * Forecasts for many points, up to 100 per request (one request instead of one per point). Results
- * are in the same order as `points`; each carries its own share of the call weight.
+ * are in the same order as `points`. `meter` gets each request attempt's call weight.
  */
 export async function fetchForecastMany(
   points: readonly ForecastPoint[],
   models: readonly ForecastModel[] = ALL_FORECAST_MODELS,
   horizon: Horizon = {},
+  meter?: CallMeter,
 ): Promise<ForecastResult[]> {
   if (models.length === 0) throw new Error('fetchForecast: no models requested');
   if (points.length === 0) return [];
@@ -293,10 +309,10 @@ export async function fetchForecastMany(
     const params = baseParams(batch, horizon);
     params.set('hourly', Object.values(FORECAST_VARS).map((v) => v.name).join(','));
     params.set('models', ids.join(','));
-    parsed.push(...(await getLocations(`${FORECAST_URL}?${params}`, batch.length, schema)));
+    const weight = callWeight({ series: keys.length, days: horizonDays(horizon), locations: batch.length });
+    parsed.push(...(await getLocations(`${FORECAST_URL}?${params}`, batch.length, schema, () => meter?.(weight))));
   }
-  const weight = estimateCallWeight(keys.length, horizonDays(horizon));
-  return parsed.map((json) => toForecastResult(json, models, ids, key, weight));
+  return parsed.map((json) => toForecastResult(json, models, ids, key));
 }
 
 function toForecastResult(
@@ -304,7 +320,6 @@ function toForecastResult(
   models: readonly ForecastModel[],
   ids: string[],
   key: (v: string, id: string) => string,
-  callWeight: number,
 ): ForecastResult {
   const hourly = json.hourly as Record<string, (number | null)[]> & { time: number[] };
   const byModel = {} as Record<ForecastModel, HourlyForecast[]>;
@@ -324,7 +339,7 @@ function toForecastResult(
     byModel[model] = rows;
   });
 
-  return { byModel, elevationM: json.elevation, callWeight };
+  return { byModel, elevationM: json.elevation };
 }
 
 // ---------------------------------------------------------------------------
@@ -347,7 +362,6 @@ export interface Ensemble6h {
 
 export interface EnsembleResult {
   byModel: Record<EnsembleModel, Ensemble6h[]>;
-  callWeight: number;
 }
 
 const EnsembleResponse = z.object({
@@ -426,35 +440,36 @@ export async function fetchEnsemble(
   point: ForecastPoint,
   models: readonly EnsembleModel[] = ALL_ENSEMBLE_MODELS,
   horizon: Horizon = {},
+  meter?: CallMeter,
 ): Promise<EnsembleResult> {
-  return (await fetchEnsembleMany([point], models, horizon))[0];
+  return (await fetchEnsembleMany([point], models, horizon, meter))[0];
 }
 
 /**
  * Ensemble percentiles for many points: one request per model per 100 points (models one after
  * another, since multi-model ensemble responses rename series). Results follow `points` order.
+ * `meter` gets each request attempt's call weight, counting every member as a series.
  */
 export async function fetchEnsembleMany(
   points: readonly ForecastPoint[],
   models: readonly EnsembleModel[] = ALL_ENSEMBLE_MODELS,
   horizon: Horizon = {},
+  meter?: CallMeter,
 ): Promise<EnsembleResult[]> {
-  const out: EnsembleResult[] = points.map(() => ({ byModel: {} as Record<EnsembleModel, Ensemble6h[]>, callWeight: 0 }));
+  const out: EnsembleResult[] = points.map(() => ({ byModel: {} as Record<EnsembleModel, Ensemble6h[]> }));
   for (const model of models) {
     let offset = 0;
     for (const batch of chunk(points, MAX_LOCATIONS_PER_REQUEST)) {
       const params = baseParams(batch, horizon);
       params.set('hourly', 'precipitation');
       params.set('models', ENSEMBLE_MODELS[model]);
-      const locations = await getLocations(`${ENSEMBLE_URL}?${params}`, batch.length, EnsembleResponse);
+      const weight = callWeight({ series: ENSEMBLE_MEMBERS[model], days: horizonDays(horizon), locations: batch.length });
+      const locations = await getLocations(`${ENSEMBLE_URL}?${params}`, batch.length, EnsembleResponse, () => meter?.(weight));
       locations.forEach(({ hourly }, i) => {
         const members = Object.entries(hourly)
           .filter(([k]) => k !== 'time')
           .map(([, v]) => v as (number | null)[]);
-        const r = out[offset + i];
-        r.byModel[model] = aggregateEnsemble6h(hourly.time, members);
-        // Open-Meteo bills every member series as a variable (a 51-member request ≈ 5 calls).
-        r.callWeight += estimateCallWeight(members.length, horizonDays(horizon));
+        out[offset + i].byModel[model] = aggregateEnsemble6h(hourly.time, members);
       });
       offset += batch.length;
     }

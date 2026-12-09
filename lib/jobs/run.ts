@@ -9,7 +9,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { ingestRuns } from '../db/schema';
-import { checkAlerts } from '../alerts';
+import { type AlertCheck, checkAlerts } from '../alerts';
 
 /** Runs still "running" after this were killed (e.g. hit maxDuration) and are marked as errors. */
 const STALE_RUN_MINUTES = 10;
@@ -70,7 +70,8 @@ export async function trackRun(
     console.error(`[ingest ${meta.source}${meta.model ? `/${meta.model}` : ''} run ${runId}]`, err);
   }
 
-  const callsUsed = Math.ceil(calls);
+  // Round off float noise first: 20 × 3.1 sums to 62.000000000000014, which would ceil to 63.
+  const callsUsed = Math.ceil(Math.round(calls * 1e6) / 1e6);
   await db
     .update(ingestRuns)
     .set({ status, error: error ?? null, callsUsed, finishedAt: new Date() })
@@ -104,10 +105,15 @@ export async function reapStaleRuns(): Promise<void> {
 
 /**
  * Wrap a job: 401 unless authorized, reap stale runs, run the job, check alerts (failed runs, a
- * crash, a stale blend), and respond with its run summaries (500 if any run failed, so cron
- * monitoring flags it). A crash is alerted on and then rethrown.
+ * crash, a stale blend, plus any route-specific `checks`), and respond with its run summaries (500
+ * if any run failed, so cron monitoring flags it). A crash is alerted on and then rethrown.
  */
-export async function handleJob(req: Request, name: string, job: () => Promise<RunSummary[]>): Promise<Response> {
+export async function handleJob(
+  req: Request,
+  name: string,
+  job: () => Promise<RunSummary[]>,
+  checks: readonly AlertCheck[] = [],
+): Promise<Response> {
   if (!isAuthorized(req)) return Response.json({ error: 'unauthorized' }, { status: 401 });
   const started = Date.now();
   let runs: RunSummary[];
@@ -115,10 +121,10 @@ export async function handleJob(req: Request, name: string, job: () => Promise<R
     await reapStaleRuns();
     runs = await job();
   } catch (err) {
-    await checkAlerts(name, [], err);
+    await checkAlerts(name, [], err, checks);
     throw err;
   }
-  const alerts = await checkAlerts(name, runs);
+  const alerts = await checkAlerts(name, runs, undefined, checks);
   const ok = runs.every((r) => r.status === 'ok');
   return Response.json(
     { job: name, ok, durationMs: Date.now() - started, runs, alertsSent: alerts.map((a) => a.kind) },

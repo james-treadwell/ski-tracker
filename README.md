@@ -95,13 +95,20 @@ Times are UTC unless noted. On Hobby every run can start up to 15 minutes late.
 |---|---|---|---|
 | `/api/jobs/short-range` | `20 * * * *` | HRRR + NBM, next 48 h, all 60 points | 120 |
 | `/api/jobs/global` | `0 4,10,16,22 * * *` | GFS, ECMWF IFS, ICON, GEM to 10 days + NBM to 11 days | 300 |
-| `/api/jobs/ensemble` | `40 1,7,13,19 * * *` | ECMWF, GEFS, GEM ensembles at each resort's mid point | ~210 |
+| `/api/jobs/ensemble` | `40 1,7,13,19 * * *` | ECMWF, GEFS, GEM ensembles at each resort's mid point | 206 |
 | `/api/jobs/nws` | `50 */3 * * *` | Gridpoint snowfall per resort + latest AFD per office | — |
 | `/api/jobs/observations` | `0 9 * * *` America/Denver | SNOTEL (last 3 days) and avalanche danger, then rollup, then verification, then prune | — |
 
 That comes to about 1,230 runs a month (Hobby allows 5,000) and about 4,900 Open-Meteo calls a day (the free
 tier allows 10,000 a day and 600 a minute). The Open-Meteo jobs are offset so the 15-minute delay can't stack
 two of them into the same minute.
+
+**Open-Meteo budget** (`lib/budget.ts`): every request attempt, retries included, adds its weight to its run's
+`calls_used`, using the same formula as the "equivalent to N calls" note on Open-Meteo's docs pages
+(`callWeight` in `lib/sources/openMeteo.ts`): max(1, series ÷ 10, days ÷ 14 × series ÷ 10) per location, where
+series = variables × models and every ensemble member counts. The daily job emails when yesterday's UTC total or
+today's so far passes 8,000, and while today's total is over 8,000 the short-range job skips its requests on odd
+UTC hours (recorded as a `budget-skip` run; the blend still runs). `/admin` shows today's total.
 
 ## Read API
 
@@ -215,7 +222,7 @@ vercel.json                   Framework pin and schedules
 | Source | Used for | Notes |
 |---|---|---|
 | [Open-Meteo Forecast API](https://open-meteo.com/en/docs) | Deterministic models | Ids: `ncep_hrrr_conus`, `ncep_nbm_conus`, `gfs_global`, `ecmwf_ifs`, `icon_seamless`, `gem_seamless`. Stored under short keys (`hrrr`, `nbm`, `gfs`, `ecmwf`, `icon`, `gem`) |
-| [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api) | Ensembles | `ecmwf_ifs025` (51 members), `ncep_gefs_seamless` (31), `gem_global` (21). Each member counts as a variable against the call budget |
+| [Open-Meteo Ensemble API](https://open-meteo.com/en/docs/ensemble-api) | Ensembles | `ecmwf_ifs025` (51 members), `ncep_gefs_seamless` (31), `gem_global` (21). Each member counts as a variable against the call budget (the docs page's calculator doesn't know `gem_global` and shows 1; we count 21) |
 | [api.weather.gov](https://www.weather.gov/documentation/services-web-api) | Gridpoint snowfall, forecast discussions | Needs a User-Agent |
 | [NRCS AWDB REST API](https://wcc.sc.egov.usda.gov/awdbRestApi/swagger-ui/index.html) | SNOTEL stations and daily data | Inches and °F, converted to mm, cm and °C |
 | [avalanche.org map layer](https://api.avalanche.org/v2/public/products/map-layer) | Avalanche danger | GeoJSON, one feature per rated area with the day's highest level. CAIC regroups its ~100 small zones into a handful of areas each day, so a resort's zone (`resorts.avy_zone`) is re-matched every run |
