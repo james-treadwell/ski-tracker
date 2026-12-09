@@ -9,6 +9,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { and, eq, lt, sql } from 'drizzle-orm';
 import { db } from '../db/client';
 import { ingestRuns } from '../db/schema';
+import { checkAlerts } from '../alerts';
 
 /** Runs still "running" after this were killed (e.g. hit maxDuration) and are marked as errors. */
 const STALE_RUN_MINUTES = 10;
@@ -102,16 +103,27 @@ export async function reapStaleRuns(): Promise<void> {
 }
 
 /**
- * Wrap a job: 401 unless authorized, reap stale runs, run the job, and respond with its run
- * summaries (500 if any run failed, so cron monitoring flags it).
+ * Wrap a job: 401 unless authorized, reap stale runs, run the job, check alerts (failed runs, a
+ * crash, a stale blend), and respond with its run summaries (500 if any run failed, so cron
+ * monitoring flags it). A crash is alerted on and then rethrown.
  */
 export async function handleJob(req: Request, name: string, job: () => Promise<RunSummary[]>): Promise<Response> {
   if (!isAuthorized(req)) return Response.json({ error: 'unauthorized' }, { status: 401 });
   const started = Date.now();
-  await reapStaleRuns();
-  const runs = await job();
+  let runs: RunSummary[];
+  try {
+    await reapStaleRuns();
+    runs = await job();
+  } catch (err) {
+    await checkAlerts(name, [], err);
+    throw err;
+  }
+  const alerts = await checkAlerts(name, runs);
   const ok = runs.every((r) => r.status === 'ok');
-  return Response.json({ job: name, ok, durationMs: Date.now() - started, runs }, { status: ok ? 200 : 500 });
+  return Response.json(
+    { job: name, ok, durationMs: Date.now() - started, runs, alertsSent: alerts.map((a) => a.kind) },
+    { status: ok ? 200 : 500 },
+  );
 }
 
 /** Map with at most `limit` promises in flight; results keep input order. */

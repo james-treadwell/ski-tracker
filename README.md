@@ -33,6 +33,7 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | Methodology page; Open-Meteo CC BY 4.0 credit in the footer of every page | ✅ |
 | US units by default with a metric toggle (cookie); phone layout checked at 390 px | ✅ |
 | `/admin`: manual resort reports and ingest health, behind Basic auth | ✅ Needs `ADMIN_PASSWORD` in Vercel |
+| Failure alerts by email (Resend): failed or crashed job, blend over 3 h old | ✅ Needs `RESEND_API_KEY` and `ALERT_EMAIL_TO` in Vercel |
 
 Known gaps:
 - **Sunlight** has no SNOTEL station within 30 km, so it can't be verified yet.
@@ -136,6 +137,9 @@ Copy the project's environment into `.env.local` (`npx vercel env pull .env.loca
 | `DATABASE_URL` | everything | Neon connection string |
 | `CRON_SECRET` | job routes | Random string of at least 16 characters. Must match the value in Vercel, which sends it with every scheduled run. `vercel env pull` won't keep a local-only value |
 | `ADMIN_PASSWORD` | `/admin` | Password for the admin page's Basic auth (any username). Unset = nobody gets in. Set it in Vercel for Production and Preview |
+| `RESEND_API_KEY` | alerts | Resend API key (free tier). Unset = alerts only go to the function logs |
+| `ALERT_EMAIL_TO` | alerts | Where alerts go. With the default sender this must be the email on your Resend account |
+| `ALERT_EMAIL_FROM` | alerts | Optional. Defaults to `Snowcast alerts <onboarding@resend.dev>`; set it once you've verified a domain in Resend |
 | `NWS_USER_AGENT` | NWS, AWDB | Recommended: identify yourself with contact details, e.g. `snowcast (you@example.com)`. Falls back to a generic value |
 
 > ⚠️ **One database for every environment.** Local development, preview deployments and production all use the
@@ -198,6 +202,7 @@ app/methodology/              How the forecast works (static)
 app/admin/                    Report entry (Server Action) and ingest health; not linked from the site
 proxy.ts                      Basic auth for /admin (lib/admin/auth.ts; the page and action check again)
 lib/admin/                    Auth, report form parsing, ingest health queries
+lib/alerts.ts                 Failure and stale-blend emails (Resend), with reminders and resolutions
 components/attribution.tsx    Open-Meteo credit, shared by the footer and methodology
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
@@ -231,6 +236,12 @@ vercel.json                   Framework pin and schedules
 - **Units.** SWE and precipitation in mm, snow depth and snowfall in cm, temperatures in °C, elevations in m.
 
 ## Operations
+
+**Alerts:** at the end of every job (`lib/alerts.ts`, called from `handleJob`), an email goes out if a run in
+that job failed or the job crashed, or if the newest `blended_forecast.computed_at` is over 3 hours old. Each
+problem emails once, then every 6 hours while it lasts, then once when it clears; `alert_state` remembers
+what's open, and everything from one job run goes in one email. A failed send is retried by the next run.
+Alerting never fails a job, and the job's JSON response lists what it sent (`alertsSent`).
 
 **Admin page:** `/admin` asks for a password (the browser's sign-in box; any username, `ADMIN_PASSWORD` as the
 password). It shows each source's last success against its schedule (stale = overdue by more than one run), the

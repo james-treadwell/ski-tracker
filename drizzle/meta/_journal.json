@@ -29,6 +29,13 @@
       "when": 1796674058035,
       "tag": "0003_blend_confidence_level",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796859171325,
+      "tag": "0004_alert_state",
+      "breakpoints": true
     }
   ]
 }
