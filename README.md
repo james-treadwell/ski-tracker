@@ -32,7 +32,7 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | Resort pages: totals, hourly chart, bands, model comparison, NWS discussion, SNOTEL | ✅ |
 | Methodology page; Open-Meteo CC BY 4.0 credit in the footer of every page | ✅ |
 | US units by default with a metric toggle (cookie); phone layout checked at 390 px | ✅ |
-| Resort snow reports | ⏳ Table exists; no ingest yet |
+| `/admin`: manual resort reports and ingest health, behind Basic auth | ✅ Needs `ADMIN_PASSWORD` in Vercel |
 
 Known gaps:
 - **Sunlight** has no SNOTEL station within 30 km, so it can't be verified yet.
@@ -135,6 +135,7 @@ Copy the project's environment into `.env.local` (`npx vercel env pull .env.loca
 |---|---|---|
 | `DATABASE_URL` | everything | Neon connection string |
 | `CRON_SECRET` | job routes | Random string of at least 16 characters. Must match the value in Vercel, which sends it with every scheduled run. `vercel env pull` won't keep a local-only value |
+| `ADMIN_PASSWORD` | `/admin` | Password for the admin page's Basic auth (any username). Unset = nobody gets in. Set it in Vercel for Production and Preview |
 | `NWS_USER_AGENT` | NWS, AWDB | Recommended: identify yourself with contact details, e.g. `snowcast (you@example.com)`. Falls back to a generic value |
 
 > ⚠️ **One database for every environment.** Local development, preview deployments and production all use the
@@ -194,6 +195,9 @@ components/ui/                shadcn/ui components (base-nova)
 components/hourly-snow-chart.tsx  Recharts snowfall + snow level chart (client component)
 app/resorts/[slug]/           Resort page (prerendered for every resort)
 app/methodology/              How the forecast works (static)
+app/admin/                    Report entry (Server Action) and ingest health; not linked from the site
+proxy.ts                      Basic auth for /admin (lib/admin/auth.ts; the page and action check again)
+lib/admin/                    Auth, report form parsing, ingest health queries
 components/attribution.tsx    Open-Meteo credit, shared by the footer and methodology
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
@@ -228,6 +232,11 @@ vercel.json                   Framework pin and schedules
 
 ## Operations
 
+**Admin page:** `/admin` asks for a password (the browser's sign-in box; any username, `ADMIN_PASSWORD` as the
+password). It shows each source's last success against its schedule (stale = overdue by more than one run), the
+last 50 ingest runs with full errors, and a form for resort snow reports. Amounts are typed in the units chosen
+in the header and stored in cm; the time is resort time.
+
 **Is ingest healthy?** Check `ingest_runs`:
 
 ```sql
@@ -255,7 +264,7 @@ detected no framework; without the pin, production serves only `public/` and eve
 1. Apply `resorts.bias_ratio` in the blend, once there are enough cold snowy days per resort to trust it.
 2. Replace the placeholder starting weights and confidence thresholds; per-period ensemble totals for tighter
    P10/P90 (today every 5d/10d total is labelled low because of it).
-3. Resort snow reports.
+3. Show resort snow reports on resort pages.
 4. Prune `ensemble_6h`.
 
 ## Contributing
