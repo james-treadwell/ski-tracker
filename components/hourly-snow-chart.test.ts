@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { niceAxis } from './hourly-snow-chart';
+import { niceAxis, plotLevel } from './hourly-snow-chart';
 
 describe('niceAxis', () => {
   it('picks round steps that cover the data in at most five intervals', () => {
@@ -12,5 +12,18 @@ describe('niceAxis', () => {
 
   it('never returns an empty domain for flat data', () => {
     expect(niceAxis(0, 0, [0.1])).toEqual({ domain: [0, 0.1], ticks: [0, 0.1] });
+  });
+});
+
+describe('plotLevel', () => {
+  it('converts the snow level to display units', () => {
+    expect(plotLevel(3000, 'us')).toBe(9843);
+    expect(plotLevel(3000, 'metric')).toBe(3000);
+    expect(plotLevel(null, 'us')).toBeNull();
+  });
+
+  it('holds a below-sea-level snow level at the axis floor instead of drawing under it', () => {
+    expect(plotLevel(-502, 'us')).toBe(0);
+    expect(plotLevel(-1, 'metric')).toBe(0);
   });
 });

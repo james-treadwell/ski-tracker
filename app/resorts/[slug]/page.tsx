@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { ArrowLeft, ExternalLink, Mountain } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +31,7 @@ import {
   formatPrecip,
   formatSnow,
   formatSnowChange,
+  formatSnowLevel,
   formatSnowSpan,
   formatSnowTenths,
   formatTempRange,
@@ -157,7 +159,10 @@ async function ResortBody({ slug }: { slug: string }) {
         {formatElevationRange(resort.baseElevM, resort.summitElevM, units)}
         {forecast.computedAt && <> · Updated {updated.format(forecast.computedAt)}</>}
       </p>
-      <AvalancheDanger rating={conditions?.avalanche ?? null} timeZone={tz} />
+      {/* Reads the clock, so it waits for the request instead of rendering into a prefetch. */}
+      <Suspense fallback={null}>
+        <AvalancheDanger rating={conditions?.avalanche ?? null} timeZone={tz} />
+      </Suspense>
 
       {forecast.bands.length === 0 ? (
         <p className="text-muted-foreground">No forecast points for this resort yet.</p>
@@ -207,7 +212,8 @@ function ResortSkeleton() {
 // ---------------------------------------------------------------------------
 
 /** Today's backcountry danger for the zone around the resort; nothing if there's no rating for today. */
-function AvalancheDanger({ rating, timeZone }: { rating: Conditions["avalanche"]; timeZone: string }) {
+async function AvalancheDanger({ rating, timeZone }: { rating: Conditions["avalanche"]; timeZone: string }) {
+  await connection();
   const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   if (!rating || rating.date !== today || !(rating.level in AVY_DANGER)) return null;
   const danger = AVY_DANGER[rating.level as keyof typeof AVY_DANGER];
@@ -329,7 +335,7 @@ function HourlyCard({ band, timeZone, units }: { band: Band; timeZone: string; u
                       <TableCell>{hourFormat.format(h.t)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatSnowTenths(h.snowCm, units)}</TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {h.snowLevelM === null ? "–" : formatElevation(h.snowLevelM, units)}
+                        {h.snowLevelM === null ? "–" : formatSnowLevel(h.snowLevelM, units)}
                       </TableCell>
                     </TableRow>
                   ))}

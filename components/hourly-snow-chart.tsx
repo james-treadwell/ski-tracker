@@ -12,7 +12,7 @@ import {
   YAxis,
   type TooltipContentProps,
 } from "recharts";
-import { formatElevation, formatSnowTenths } from "@/lib/format";
+import { formatElevation, formatSnowLevel, formatSnowTenths } from "@/lib/format";
 import { toDisplay, UNIT_LABEL, type Units } from "@/lib/units";
 
 /** One hour of the blend, metric as stored; the chart converts to the reader's units. */
@@ -60,6 +60,14 @@ export function niceAxis(lo: number, hi: number, steps: readonly number[], maxTi
   return { domain: [start, end] as [number, number], ticks };
 }
 
+/**
+ * The snow level as plotted, in display units. Below sea level it sits at 0, the axis floor, rather
+ * than running off the bottom of the chart; the tooltip and the table say "below sea level".
+ */
+export function plotLevel(snowLevelM: number | null, units: Units): number | null {
+  return snowLevelM === null ? null : Math.max(0, Math.round(toDisplay.elevation(snowLevelM, units)));
+}
+
 export function HourlySnowChart({
   hours,
   bandLabel,
@@ -79,7 +87,7 @@ export function HourlySnowChart({
   const data: PlotPoint[] = hours.map((h) => ({
     ...h,
     snow: Math.round(toDisplay.snow(h.snowCm, units) * 100) / 100,
-    level: h.snowLevelM === null ? null : Math.round(toDisplay.elevation(h.snowLevelM, units)),
+    level: plotLevel(h.snowLevelM, units),
   }));
   const hourOf = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" });
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
@@ -191,7 +199,7 @@ export function HourlySnowChart({
                     {point.snowLevelM !== null && (
                       <p className="flex items-center gap-2">
                         <span aria-hidden className="inline-block h-0.5 w-2" style={{ background: LEVEL_COLOR }} />
-                        Snow level {formatElevation(point.snowLevelM, units)}
+                        Snow level {formatSnowLevel(point.snowLevelM, units)}
                       </p>
                     )}
                   </div>
