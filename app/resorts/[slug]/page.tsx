@@ -30,6 +30,7 @@ import {
   formatPrecip,
   formatSnow,
   formatSnowChange,
+  formatSnowLevel,
   formatSnowSpan,
   formatSnowTenths,
   formatTempRange,
@@ -329,7 +330,7 @@ function HourlyCard({ band, timeZone, units }: { band: Band; timeZone: string; u
                       <TableCell>{hourFormat.format(h.t)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatSnowTenths(h.snowCm, units)}</TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {h.snowLevelM === null ? "–" : formatElevation(h.snowLevelM, units)}
+                        {h.snowLevelM === null ? "–" : formatSnowLevel(h.snowLevelM, units)}
                       </TableCell>
                     </TableRow>
                   ))}

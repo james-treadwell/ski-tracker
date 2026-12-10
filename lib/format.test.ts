@@ -8,6 +8,7 @@ import {
   formatPrecip,
   formatSnow,
   formatSnowChange,
+  formatSnowLevel,
   formatSnowRange,
   formatSnowSpan,
   formatSnowTenths,
@@ -146,5 +147,17 @@ describe('parseAfd / afdExcerpt', () => {
 
   it('returns nothing for text without sections', () => {
     expect(parseAfd('no sections here').blocks).toEqual([]);
+  });
+});
+
+describe('formatSnowLevel', () => {
+  it('formats a snow level like an elevation', () => {
+    expect(formatSnowLevel(1345, 'us')).toBe('4,413 ft');
+    expect(formatSnowLevel(0, 'metric')).toBe('0 m');
+  });
+
+  it('never shows a negative elevation: very cold air puts the snow level below sea level', () => {
+    expect(formatSnowLevel(-502, 'us')).toBe('below sea level');
+    expect(formatSnowLevel(-50, 'metric')).toBe('below sea level');
   });
 });

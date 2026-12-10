@@ -66,6 +66,14 @@ export function formatElevation(m: number, units: Units): string {
   return `${elevationNumber(m, units)} ${UNIT_LABEL.elevation[units]}`;
 }
 
+/**
+ * A snow level, e.g. "4,413 ft". In very cold air the freezing level extrapolates below the ground and
+ * even below sea level: that means snow at every elevation, not a negative height.
+ */
+export function formatSnowLevel(m: number, units: Units): string {
+  return m < 0 ? 'below sea level' : formatElevation(m, units);
+}
+
 /** An elevation span with one unit, e.g. "10,781–13,051 ft". */
 export function formatElevationRange(fromM: number, toM: number, units: Units): string {
   return `${elevationNumber(fromM, units)}–${elevationNumber(toM, units)} ${UNIT_LABEL.elevation[units]}`;
