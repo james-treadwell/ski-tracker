@@ -17,6 +17,7 @@
     "@neondatabase/serverless": "^1.2.2",
     "@turf/boolean-point-in-polygon": "^7.5.1",
     "class-variance-authority": "^0.7.1",
+    "cmdk": "^1.1.1",
     "cn": "^0.5.2",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^1.88.0",
