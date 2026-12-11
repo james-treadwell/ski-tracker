@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test": "vitest",
     "seed": "tsx --env-file=.env.local scripts/seed-resorts.ts",
-    "import:ski-areas": "tsx --env-file=.env.local scripts/import-ski-areas.ts"
+    "import:ski-areas": "tsx --env-file=.env.local scripts/import-ski-areas.ts",
+    "enrich:resorts": "tsx --env-file=.env.local scripts/enrich-resorts.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

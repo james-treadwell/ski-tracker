@@ -8,12 +8,14 @@
  * Tracked resorts (data/resorts.json) only get their OpenSkiMap link: source, source_id and state.
  * Every other area is upserted as an on-demand resort on (source, source_id), and a row is only
  * written when one of its values changed, so a second run on the same file changes nothing. Slugs
- * never change once stored. Nothing is deleted: an area missing from a later file stays.
+ * never change once stored. A resort whose coordinates change loses its NWS grid and SNOTEL status,
+ * for npm run enrich:resorts to look up again. Nothing is deleted: an area missing from a later file stays.
  */
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import tzLookup from '@photostructure/tz-lookup';
 import { and, eq, sql } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { isTracked, resorts } from '../lib/db/schema';
 import { allocateSlugs, slugify } from '../lib/slugs';
 import { FILTER_REASONS, parseSkiAreas, SKI_AREAS_URL, type SkiArea } from '../lib/sources/openSkiMap';
@@ -52,6 +54,11 @@ function toRow(area: SkiArea, slug: string) {
     source: SOURCE,
     sourceId: area.sourceId,
   };
+}
+
+/** In an upsert's update: the column's stored value, or null if the incoming row moved the resort. */
+function unlessMoved(column: AnyPgColumn) {
+  return sql`CASE WHEN (${resorts.lat}, ${resorts.lon}) IS DISTINCT FROM (excluded.lat, excluded.lon) THEN NULL ELSE ${column} END`;
 }
 
 async function main() {
@@ -138,6 +145,11 @@ async function main() {
           timezone: sql`excluded.timezone`,
           state: sql`excluded.state`,
           region: sql`excluded.region`,
+          // A moved resort's NWS grid and SNOTEL links are stale; npm run enrich:resorts redoes them.
+          nwsOffice: unlessMoved(resorts.nwsOffice),
+          nwsGridX: unlessMoved(resorts.nwsGridX),
+          nwsGridY: unlessMoved(resorts.nwsGridY),
+          snotelStatus: unlessMoved(resorts.snotelStatus),
         },
         setWhere: and(
           eq(resorts.tier, 'on_demand'),

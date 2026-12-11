@@ -43,6 +43,13 @@
       "when": 1797006994219,
       "tag": "0005_resort_tier",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797008795232,
+      "tag": "0006_resort_snotel_status",
+      "breakpoints": true
     }
   ]
 }

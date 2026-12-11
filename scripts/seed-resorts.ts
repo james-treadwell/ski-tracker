@@ -7,105 +7,14 @@
  * and each resort's station links are replaced on every run.
  */
 import { eq, sql } from 'drizzle-orm';
-import { z } from 'zod';
 import { db } from '../lib/db/client';
 import { forecastPoints, resorts, resortStations, snotelStations } from '../lib/db/schema';
-import { haversineKm } from '../lib/geo';
-import { loadTrackedResorts, type TrackedResort } from './tracked-resorts';
+import { fetchNwsPoint } from '../lib/geo/nws';
+import { fetchSnotelStations, nearestStations } from '../lib/geo/snotel';
+import { loadTrackedResorts } from './tracked-resorts';
 
-const USER_AGENT = process.env.NWS_USER_AGENT ?? 'snowcast/0.1 (seed script)';
 const MAX_STATION_KM = 30;
 const MAX_STATIONS = 3;
-const FT_TO_M = 0.3048;
-
-// ---------------------------------------------------------------------------
-// HTTP
-// ---------------------------------------------------------------------------
-
-async function getJson(url: string, headers: Record<string, string> = {}, attempts = 4): Promise<unknown> {
-  let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers } });
-      if (res.ok) return await res.json();
-      const body = await res.text();
-      lastErr = new Error(`${res.status} ${res.statusText} from ${url}: ${body.slice(0, 200)}`);
-      if (res.status < 500 && res.status !== 429) break; // not worth retrying
-    } catch (err) {
-      lastErr = err;
-    }
-    await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
-  }
-  throw lastErr;
-}
-
-/** NWS rejects/redirects coordinates with more than 4 decimals. */
-const coord = (n: number) => String(Number(n.toFixed(4)));
-
-const NwsPoint = z.object({
-  properties: z.object({
-    gridId: z.string(),
-    gridX: z.number().int(),
-    gridY: z.number().int(),
-    timeZone: z.string(),
-  }),
-});
-
-async function fetchNwsPoint(lat: number, lon: number) {
-  const url = `https://api.weather.gov/points/${coord(lat)},${coord(lon)}`;
-  const json = await getJson(url, { Accept: 'application/geo+json' });
-  return NwsPoint.parse(json).properties;
-}
-
-const AwdbStation = z.object({
-  stationTriplet: z.string(),
-  name: z.string(),
-  latitude: z.number(),
-  longitude: z.number(),
-  elevation: z.number(), // feet
-});
-
-async function fetchSnotelStations(states: string[]) {
-  const params = new URLSearchParams({
-    stationTriplets: states.map((s) => `*:${s}:SNTL`).join(','),
-    activeOnly: 'true',
-    returnForecastPointMetadata: 'false',
-    returnReservoirMetadata: 'false',
-    returnStationElements: 'false',
-  });
-  const json = await getJson(`https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/stations?${params}`);
-  return z.array(AwdbStation).parse(json).map((s) => ({
-    triplet: s.stationTriplet,
-    name: s.name,
-    lat: s.latitude,
-    lon: s.longitude,
-    elevM: Math.round(s.elevation * FT_TO_M),
-  }));
-}
-
-// ---------------------------------------------------------------------------
-// Geo
-// ---------------------------------------------------------------------------
-
-type Station = Awaited<ReturnType<typeof fetchSnotelStations>>[number];
-
-/** Closest stations within range; weights are inverse-distance, normalised to sum to 1. */
-function nearestStations(r: TrackedResort, stations: Station[]) {
-  const near = stations
-    .map((s) => ({ s, km: haversineKm(r.latitude, r.longitude, s.lat, s.lon) }))
-    .filter((x) => x.km <= MAX_STATION_KM)
-    .sort((a, b) => a.km - b.km)
-    .slice(0, MAX_STATIONS);
-  const inv = near.map((x) => 1 / Math.max(x.km, 1)); // floor at 1 km so a co-located station can't take all weight
-  const total = inv.reduce((a, b) => a + b, 0);
-  return near.map((x, i) => ({
-    triplet: x.s.triplet,
-    name: x.s.name,
-    distanceKm: Number(x.km.toFixed(2)),
-    elevDiffM: x.s.elevM - r.mid_elevation_m, // station minus resort mid-mountain
-    weight: Number((inv[i] / total).toFixed(4)),
-  }));
-}
 
 // ---------------------------------------------------------------------------
 // Main
@@ -136,6 +45,11 @@ async function main() {
   for (const r of input) {
     try {
       const nws = await fetchNwsPoint(r.latitude, r.longitude);
+      const links = nearestStations(
+        { lat: r.latitude, lon: r.longitude, midElevM: r.mid_elevation_m },
+        stations,
+        { maxKm: MAX_STATION_KM, maxStations: MAX_STATIONS },
+      );
 
       const values = {
         slug: r.id,
@@ -150,9 +64,11 @@ async function main() {
         tier: 'tracked' as const,
         source: 'openskimap',
         sourceId: r.openskimap_id,
-        nwsOffice: nws.gridId,
+        nwsOffice: nws.office,
         nwsGridX: nws.gridX,
         nwsGridY: nws.gridY,
+        // A 30 km search can't say there's nothing within 50 km, so a resort with no link stays unset.
+        snotelStatus: links.length ? ('linked' as const) : null,
       };
       const [{ id: resortId }] = await db
         .insert(resorts)
@@ -174,7 +90,6 @@ async function main() {
           set: { lat: sql`excluded.lat`, lon: sql`excluded.lon`, elevM: sql`excluded.elev_m` },
         });
 
-      const links = nearestStations(r, stations);
       const del = db.delete(resortStations).where(eq(resortStations.resortId, resortId));
       if (links.length) {
         await db.batch([
@@ -190,7 +105,7 @@ async function main() {
       const stationSummary = links.length
         ? links.map((l) => `${l.name} ${l.distanceKm}km`).join('; ')
         : `none within ${MAX_STATION_KM}km`;
-      console.log(`✓ ${r.id.padEnd(16)} ${nws.gridId} ${nws.gridX},${nws.gridY}  | ${stationSummary}`);
+      console.log(`✓ ${r.id.padEnd(16)} ${nws.office} ${nws.gridX},${nws.gridY}  | ${stationSummary}`);
       if (!links.length) console.warn(`  ⚠ ${r.id}: no SNOTEL station within ${MAX_STATION_KM} km`);
     } catch (err) {
       failures.push(r.id);
