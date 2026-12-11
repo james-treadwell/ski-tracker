@@ -6,38 +6,17 @@
  * Idempotent: resorts upsert on slug, points on (resort_id, band), stations on triplet,
  * and each resort's station links are replaced on every run.
  */
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../lib/db/client';
 import { forecastPoints, resorts, resortStations, snotelStations } from '../lib/db/schema';
+import { haversineKm } from '../lib/geo';
+import { loadTrackedResorts, type TrackedResort } from './tracked-resorts';
 
 const USER_AGENT = process.env.NWS_USER_AGENT ?? 'snowcast/0.1 (seed script)';
 const MAX_STATION_KM = 30;
 const MAX_STATIONS = 3;
 const FT_TO_M = 0.3048;
-
-// ---------------------------------------------------------------------------
-// Input
-// ---------------------------------------------------------------------------
-
-const ResortInput = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  state: z.string().length(2),
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
-  base_elevation_m: z.number(),
-  mid_elevation_m: z.number(),
-  summit_elevation_m: z.number(),
-});
-type ResortInput = z.infer<typeof ResortInput>;
-
-async function loadResorts(): Promise<ResortInput[]> {
-  const file = path.join(process.cwd(), 'data', 'resorts.json');
-  return z.array(ResortInput).parse(JSON.parse(await readFile(file, 'utf8')));
-}
 
 // ---------------------------------------------------------------------------
 // HTTP
@@ -108,19 +87,10 @@ async function fetchSnotelStations(states: string[]) {
 // Geo
 // ---------------------------------------------------------------------------
 
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371;
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
 type Station = Awaited<ReturnType<typeof fetchSnotelStations>>[number];
 
 /** Closest stations within range; weights are inverse-distance, normalised to sum to 1. */
-function nearestStations(r: ResortInput, stations: Station[]) {
+function nearestStations(r: TrackedResort, stations: Station[]) {
   const near = stations
     .map((s) => ({ s, km: haversineKm(r.latitude, r.longitude, s.lat, s.lon) }))
     .filter((x) => x.km <= MAX_STATION_KM)
@@ -142,7 +112,7 @@ function nearestStations(r: ResortInput, stations: Station[]) {
 // ---------------------------------------------------------------------------
 
 async function main() {
-  const input = await loadResorts();
+  const input = await loadTrackedResorts();
   const states = [...new Set(input.map((r) => r.state))];
   console.log(`Seeding ${input.length} resorts in ${states.join(', ')}`);
 
@@ -176,6 +146,10 @@ async function main() {
         summitElevM: r.summit_elevation_m,
         timezone: nws.timeZone,
         region: r.state,
+        state: r.state,
+        tier: 'tracked' as const,
+        source: 'openskimap',
+        sourceId: r.openskimap_id,
         nwsOffice: nws.gridId,
         nwsGridX: nws.gridX,
         nwsGridY: nws.gridY,

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { OpenMeteoAttribution } from "@/components/attribution";
+import { OpenMeteoAttribution, OpenSkiMapAttribution } from "@/components/attribution";
 import {
   Table,
   TableBody,
@@ -73,6 +73,10 @@ export default function MethodologyPage() {
             backcountry around each resort, from 1 (Low) to 5 (Extreme), via avalanche.org. It describes terrain
             outside the ski area&apos;s boundaries, not the groomed runs. Read the full CAIC forecast before
             heading out.
+          </li>
+          <li>
+            <strong>Ski areas, through OpenSkiMap.</strong> The location and base and summit elevations of US downhill
+            ski areas, as mapped by OpenStreetMap contributors.
           </li>
         </ul>
       </Section>
@@ -203,6 +207,9 @@ export default function MethodologyPage() {
               avalanche.org
             </a>
             .
+          </li>
+          <li>
+            <OpenSkiMapAttribution />.
           </li>
         </ul>
       </Section>

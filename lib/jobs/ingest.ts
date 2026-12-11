@@ -8,6 +8,7 @@ import {
   ensemble6h,
   forecastHourly,
   forecastPoints,
+  isTracked,
   nwsDiscussions,
   observations,
   resorts,
@@ -253,7 +254,7 @@ async function ingestSnotel(): Promise<RunSummary> {
 }
 
 /**
- * Today's avalanche.org map layer: each resort's zone by point-in-polygon on the resort's lat/lon,
+ * Today's avalanche.org map layer: each tracked resort's zone by point-in-polygon on the resort's lat/lon,
  * stored on the resort (CAIC regroups zones daily), and the day's rating for every matched zone.
  * Resorts with no zone nearby get nulls.
  */
@@ -261,7 +262,7 @@ async function ingestAvalanche(): Promise<RunSummary> {
   return trackRun({ source: 'avalanche' }, async ({ addCalls }) => {
     addCalls(1);
     const zones = await fetchAvalancheZones();
-    const all = await db.select({ id: resorts.id, lat: resorts.lat, lon: resorts.lon }).from(resorts);
+    const all = await db.select({ id: resorts.id, lat: resorts.lat, lon: resorts.lon }).from(resorts).where(isTracked);
 
     const matches = all.map((r) => ({ resortId: r.id, zone: zoneForPoint(zones, r.lat, r.lon, AVY_MAX_GAP_KM)?.zone ?? null }));
     const ratings = new Map<string, NonNullable<ReturnType<typeof ratingOf>>>();

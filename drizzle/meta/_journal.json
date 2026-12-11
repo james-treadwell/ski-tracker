@@ -36,6 +36,13 @@
       "when": 1796859171325,
       "tag": "0004_alert_state",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797006994219,
+      "tag": "0005_resort_tier",
+      "breakpoints": true
     }
   ]
 }

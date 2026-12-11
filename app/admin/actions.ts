@@ -1,12 +1,12 @@
 'use server';
 
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { updateTag } from 'next/cache';
 import { headers } from 'next/headers';
 import { isAdmin } from '@/lib/admin/auth';
 import { parseReport, type ReportField, type ReportFields } from '@/lib/admin/reports';
 import { db } from '@/lib/db/client';
-import { resortReports, resorts } from '@/lib/db/schema';
+import { isTracked, resortReports, resorts } from '@/lib/db/schema';
 import { CONDITIONS_TAG } from '@/lib/queries';
 
 export interface ReportFormState {
@@ -50,7 +50,10 @@ export async function addReport(prev: ReportFormState, form: FormData): Promise<
 
   const resortId = Number(values.resortId);
   const [resort] = Number.isInteger(resortId)
-    ? await db.select({ id: resorts.id, name: resorts.name, timezone: resorts.timezone }).from(resorts).where(eq(resorts.id, resortId))
+    ? await db
+        .select({ id: resorts.id, name: resorts.name, timezone: resorts.timezone })
+        .from(resorts)
+        .where(and(eq(resorts.id, resortId), isTracked))
     : [];
   if (!resort) return fail({ resortId: 'Choose a resort.' });
 

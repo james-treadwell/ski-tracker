@@ -10,7 +10,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client';
-import { modelSkill, resorts } from '../db/schema';
+import { isTracked, modelSkill, resorts } from '../db/schema';
 import { type LeadBucket, STARTING_WEIGHTS } from '../blend/weights';
 import { NEAR_ZERO_MM, type ScoredDay, scoreWindow } from './score';
 
@@ -98,7 +98,7 @@ export function biasRatios(
 
 /**
  * Score the 30 SNOTEL days ending yesterday (UTC), replace model_skill for that window end, and set
- * every resort's bias_ratio (null where there's no data). One transaction. Returns skill rows written.
+ * every tracked resort's bias_ratio (null where there's no data). One transaction. Returns skill rows written.
  */
 export async function writeSkill(now = new Date()): Promise<number> {
   const windowEnd = addDays(now.toISOString().slice(0, 10), -1);
@@ -107,7 +107,7 @@ export async function writeSkill(now = new Date()): Promise<number> {
   const pairs = await scoreWindow(from, windowEnd, 0);
   const rows = skillRows(pairs.filter((p) => !bothNearZero(p)));
   const ratios = biasRatios(pairs);
-  const all = await db.select({ id: resorts.id }).from(resorts);
+  const all = await db.select({ id: resorts.id }).from(resorts).where(isTracked);
 
   await db.batch([
     db.delete(modelSkill).where(eq(modelSkill.windowEnd, windowEnd)),

@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import {
   date,
   doublePrecision,
@@ -25,39 +26,58 @@ export const leadBucket = pgEnum('lead_bucket', ['d1', 'd2-3', 'd4-7', 'd8-10'])
 
 export const confidenceLevel = pgEnum('confidence_level', ['high', 'medium', 'low']);
 
+/** tracked: seeded, with forecast points and every job. on_demand: imported catalog entry, no jobs. */
+export const resortTier = pgEnum('resort_tier', ['tracked', 'on_demand']);
+
 const tstz = (name: string) => timestamp(name, { withTimezone: true });
 
 // ---------------------------------------------------------------------------
 // Reference data
 // ---------------------------------------------------------------------------
 
-/** Seeded by hand; NWS grid looked up once via /points/{lat},{lon}. */
-export const resorts = pgTable('resorts', {
-  id: serial('id').primaryKey(),
-  slug: text('slug').notNull().unique(),
-  name: text('name').notNull(),
-  lat: doublePrecision('lat').notNull(),
-  lon: doublePrecision('lon').notNull(),
-  baseElevM: integer('base_elev_m').notNull(),
-  summitElevM: integer('summit_elev_m').notNull(),
-  timezone: text('timezone').notNull(),
-  region: text('region').notNull(),
-  nwsOffice: text('nws_office'),
-  nwsGridX: integer('nws_grid_x'),
-  nwsGridY: integer('nws_grid_y'),
-  /** Set by the daily observations job: the avalanche.org center and map-layer zone covering the resort. */
-  avyCenterId: text('avy_center_id'),
-  /**
-   * The map-layer feature id. CAIC regroups its small zones into rated areas every day, and each
-   * area is identified by one member zone's id, so this can change from day to day.
-   */
-  avyZone: text('avy_zone'),
-  /**
-   * b_resort: observed ÷ blended SWE on scored days over the last 30, clamped to 0.7–1.5. Written daily
-   * by verification; null until there's data (the blend treats null as 1).
-   */
-  biasRatio: real('bias_ratio'),
-});
+/**
+ * Tracked resorts are seeded by hand (NWS grid looked up once via /points/{lat},{lon}); on-demand
+ * resorts are imported from OpenSkiMap (scripts/import-ski-areas.ts).
+ */
+export const resorts = pgTable(
+  'resorts',
+  {
+    id: serial('id').primaryKey(),
+    slug: text('slug').notNull().unique(),
+    name: text('name').notNull(),
+    lat: doublePrecision('lat').notNull(),
+    lon: doublePrecision('lon').notNull(),
+    baseElevM: integer('base_elev_m').notNull(),
+    summitElevM: integer('summit_elev_m').notNull(),
+    timezone: text('timezone').notNull(),
+    region: text('region').notNull(),
+    nwsOffice: text('nws_office'),
+    nwsGridX: integer('nws_grid_x'),
+    nwsGridY: integer('nws_grid_y'),
+    /** Set by the daily observations job: the avalanche.org center and map-layer zone covering the resort. */
+    avyCenterId: text('avy_center_id'),
+    /**
+     * The map-layer feature id. CAIC regroups its small zones into rated areas every day, and each
+     * area is identified by one member zone's id, so this can change from day to day.
+     */
+    avyZone: text('avy_zone'),
+    /**
+     * b_resort: observed ÷ blended SWE on scored days over the last 30, clamped to 0.7–1.5. Written daily
+     * by verification; null until there's data (the blend treats null as 1).
+     */
+    biasRatio: real('bias_ratio'),
+    tier: resortTier('tier').notNull().default('on_demand'),
+    /** Two-letter US state code, e.g. "CO". */
+    state: text('state').notNull(),
+    /** Catalog the row came from ("openskimap") and its id there; null for a row with no catalog link. */
+    source: text('source'),
+    sourceId: text('source_id'),
+  },
+  (t) => [uniqueIndex('resorts_source_uq').on(t.source, t.sourceId)],
+);
+
+/** The resorts the jobs forecast and the site lists. */
+export const isTracked = eq(resorts.tier, 'tracked');
 
 /** 3 per resort; elevation is passed to Open-Meteo for downscaling. */
 export const forecastPoints = pgTable(
