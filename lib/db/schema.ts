@@ -29,6 +29,12 @@ export const confidenceLevel = pgEnum('confidence_level', ['high', 'medium', 'lo
 /** tracked: seeded, with forecast points and every job. on_demand: imported catalog entry, no jobs. */
 export const resortTier = pgEnum('resort_tier', ['tracked', 'on_demand']);
 
+/**
+ * Whether a resort's SNOTEL stations have been looked up. linked: 1–3 rows in resort_stations.
+ * none_within_50km: its state has SNOTEL stations, none close enough. not_covered: its state has none.
+ */
+export const snotelStatus = pgEnum('snotel_status', ['linked', 'none_within_50km', 'not_covered']);
+
 const tstz = (name: string) => timestamp(name, { withTimezone: true });
 
 // ---------------------------------------------------------------------------
@@ -54,6 +60,8 @@ export const resorts = pgTable(
     nwsOffice: text('nws_office'),
     nwsGridX: integer('nws_grid_x'),
     nwsGridY: integer('nws_grid_y'),
+    /** Null until the station lookup has run (seed or scripts/enrich-resorts.ts), or after the resort moved. */
+    snotelStatus: snotelStatus('snotel_status'),
     /** Set by the daily observations job: the avalanche.org center and map-layer zone covering the resort. */
     avyCenterId: text('avy_center_id'),
     /**

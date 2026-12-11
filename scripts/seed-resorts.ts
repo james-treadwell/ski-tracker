@@ -45,6 +45,11 @@ async function main() {
   for (const r of input) {
     try {
       const nws = await fetchNwsPoint(r.latitude, r.longitude);
+      const links = nearestStations(
+        { lat: r.latitude, lon: r.longitude, midElevM: r.mid_elevation_m },
+        stations,
+        { maxKm: MAX_STATION_KM, maxStations: MAX_STATIONS },
+      );
 
       const values = {
         slug: r.id,
@@ -62,6 +67,8 @@ async function main() {
         nwsOffice: nws.office,
         nwsGridX: nws.gridX,
         nwsGridY: nws.gridY,
+        // A 30 km search can't say there's nothing within 50 km, so a resort with no link stays unset.
+        snotelStatus: links.length ? ('linked' as const) : null,
       };
       const [{ id: resortId }] = await db
         .insert(resorts)
@@ -83,11 +90,6 @@ async function main() {
           set: { lat: sql`excluded.lat`, lon: sql`excluded.lon`, elevM: sql`excluded.elev_m` },
         });
 
-      const links = nearestStations(
-        { lat: r.latitude, lon: r.longitude, midElevM: r.mid_elevation_m },
-        stations,
-        { maxKm: MAX_STATION_KM, maxStations: MAX_STATIONS },
-      );
       const del = db.delete(resortStations).where(eq(resortStations.resortId, resortId));
       if (links.length) {
         await db.batch([
