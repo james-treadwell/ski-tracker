@@ -7,7 +7,8 @@
     "longitude": -106.3742,
     "base_elevation_m": 2475,
     "mid_elevation_m": 3001,
-    "summit_elevation_m": 3527
+    "summit_elevation_m": 3527,
+    "openskimap_id": "88a22ba23468cf120025366ef40f004c9043546e"
   },
   {
     "id": "breckenridge",
@@ -17,7 +18,8 @@
     "longitude": -106.0669,
     "base_elevation_m": 2926,
     "mid_elevation_m": 3444,
-    "summit_elevation_m": 3962
+    "summit_elevation_m": 3962,
+    "openskimap_id": "27206747b07d41c64659c2ffd8753c554127752d"
   },
   {
     "id": "keystone",
@@ -27,7 +29,8 @@
     "longitude": -105.9437,
     "base_elevation_m": 2829,
     "mid_elevation_m": 3306,
-    "summit_elevation_m": 3782
+    "summit_elevation_m": 3782,
+    "openskimap_id": "7d855b81e131f7cb7bdbc7b55e47a18d3ccb5e67"
   },
   {
     "id": "copper-mountain",
@@ -37,7 +40,8 @@
     "longitude": -106.1517,
     "base_elevation_m": 2960,
     "mid_elevation_m": 3376,
-    "summit_elevation_m": 3792
+    "summit_elevation_m": 3792,
+    "openskimap_id": "0bab3102857cf4c7243d3db844c283a24413fa28"
   },
   {
     "id": "winter-park",
@@ -47,7 +51,8 @@
     "longitude": -105.7625,
     "base_elevation_m": 2743,
     "mid_elevation_m": 3210,
-    "summit_elevation_m": 3676
+    "summit_elevation_m": 3676,
+    "openskimap_id": "eac3283b22abc1d56081b11e2c4867209961f982"
   },
   {
     "id": "steamboat",
@@ -57,7 +62,8 @@
     "longitude": -106.8045,
     "base_elevation_m": 2103,
     "mid_elevation_m": 2662,
-    "summit_elevation_m": 3221
+    "summit_elevation_m": 3221,
+    "openskimap_id": "5267096488ef4504f32f94de066e28cd88b7830e"
   },
   {
     "id": "beaver-creek",
@@ -67,7 +73,8 @@
     "longitude": -106.5167,
     "base_elevation_m": 2469,
     "mid_elevation_m": 2978,
-    "summit_elevation_m": 3487
+    "summit_elevation_m": 3487,
+    "openskimap_id": "1185f0916cf0cbf03f6b75c9d1449b86afb1516d"
   },
   {
     "id": "snowmass",
@@ -77,7 +84,8 @@
     "longitude": -106.949,
     "base_elevation_m": 2470,
     "mid_elevation_m": 3142,
-    "summit_elevation_m": 3813
+    "summit_elevation_m": 3813,
+    "openskimap_id": "03b56bd47b26c384d82474a2fb4b3fbc3a0c4a31"
   },
   {
     "id": "aspen-mountain",
@@ -87,7 +95,8 @@
     "longitude": -106.8183,
     "base_elevation_m": 2422,
     "mid_elevation_m": 2920,
-    "summit_elevation_m": 3417
+    "summit_elevation_m": 3417,
+    "openskimap_id": "2a2d5ad1138c3aac0abe644e073bee96589412d4"
   },
   {
     "id": "aspen-highlands",
@@ -97,7 +106,8 @@
     "longitude": -106.8556,
     "base_elevation_m": 2451,
     "mid_elevation_m": 3114,
-    "summit_elevation_m": 3777
+    "summit_elevation_m": 3777,
+    "openskimap_id": "0469463129ab65721499780f98a6394662564f32"
   },
   {
     "id": "buttermilk",
@@ -107,7 +117,8 @@
     "longitude": -106.8608,
     "base_elevation_m": 2399,
     "mid_elevation_m": 2708,
-    "summit_elevation_m": 3018
+    "summit_elevation_m": 3018,
+    "openskimap_id": "aecc514c89c8ea9a6b3b8bac5e7468ef23917b60"
   },
   {
     "id": "arapahoe-basin",
@@ -117,7 +128,8 @@
     "longitude": -105.8718,
     "base_elevation_m": 3286,
     "mid_elevation_m": 3632,
-    "summit_elevation_m": 3978
+    "summit_elevation_m": 3978,
+    "openskimap_id": "1e281ff389476a82150ad7ef7be5f1ea48edd5e5"
   },
   {
     "id": "loveland",
@@ -127,7 +139,8 @@
     "longitude": -105.8979,
     "base_elevation_m": 3292,
     "mid_elevation_m": 3628,
-    "summit_elevation_m": 3965
+    "summit_elevation_m": 3965,
+    "openskimap_id": "1dd2321e1ddaeaba8ad3d040cd145bd2ad08c028"
   },
   {
     "id": "telluride",
@@ -137,7 +150,8 @@
     "longitude": -107.8123,
     "base_elevation_m": 2659,
     "mid_elevation_m": 3334,
-    "summit_elevation_m": 4008
+    "summit_elevation_m": 4008,
+    "openskimap_id": "c036edc54d4fe7d4c6f93de5b9f3dcaff34a5a64"
   },
   {
     "id": "crested-butte",
@@ -147,7 +161,8 @@
     "longitude": -106.9658,
     "base_elevation_m": 2858,
     "mid_elevation_m": 3282,
-    "summit_elevation_m": 3707
+    "summit_elevation_m": 3707,
+    "openskimap_id": "c7ba44969ddc615ea94968125fc96d9b584c388f"
   },
   {
     "id": "purgatory",
@@ -157,7 +172,8 @@
     "longitude": -107.814,
     "base_elevation_m": 2680,
     "mid_elevation_m": 2990,
-    "summit_elevation_m": 3299
+    "summit_elevation_m": 3299,
+    "openskimap_id": "d49fdfd2f5342d1e1eab66865e90d86f5c620763"
   },
   {
     "id": "eldora",
@@ -167,7 +183,8 @@
     "longitude": -105.5827,
     "base_elevation_m": 2804,
     "mid_elevation_m": 3048,
-    "summit_elevation_m": 3292
+    "summit_elevation_m": 3292,
+    "openskimap_id": "a2909bf21b379e545b5be4f1dbe9b6c334e9e41c"
   },
   {
     "id": "monarch",
@@ -177,7 +194,8 @@
     "longitude": -106.332,
     "base_elevation_m": 3289,
     "mid_elevation_m": 3467,
-    "summit_elevation_m": 3645
+    "summit_elevation_m": 3645,
+    "openskimap_id": "cbf5bcc5f265cec9368d353e2ab6ecb6c9e41a4c"
   },
   {
     "id": "wolf-creek",
@@ -187,7 +205,8 @@
     "longitude": -106.7933,
     "base_elevation_m": 3139,
     "mid_elevation_m": 3384,
-    "summit_elevation_m": 3628
+    "summit_elevation_m": 3628,
+    "openskimap_id": "0509d7d69847b7f5da4850cc299a909099d5382f"
   },
   {
     "id": "sunlight",
@@ -197,6 +216,7 @@
     "longitude": -107.3386,
     "base_elevation_m": 2403,
     "mid_elevation_m": 2710,
-    "summit_elevation_m": 3016
+    "summit_elevation_m": 3016,
+    "openskimap_id": "c4431109a3fd5c562c509e2320a86c169aed0dd7"
   }
 ]
