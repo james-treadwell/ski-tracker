@@ -21,6 +21,7 @@ import {
   nwsDiscussions,
   observations,
   resortReports,
+  isTracked,
   resorts,
   resortStations,
   snotelStations,
@@ -366,12 +367,12 @@ export async function getResortConditions(slug: string) {
 // Resort page
 // ---------------------------------------------------------------------------
 
-/** Every resort slug, for generateStaticParams. */
+/** Every tracked resort's slug, for generateStaticParams. */
 export async function getResortSlugs() {
   'use cache';
   cacheTag(FORECAST_TAG);
   cacheLife('hours');
-  return db.select({ slug: resorts.slug }).from(resorts).orderBy(asc(resorts.slug));
+  return db.select({ slug: resorts.slug }).from(resorts).where(isTracked).orderBy(asc(resorts.slug));
 }
 
 /** The latest Area Forecast Discussion from the resort's NWS office, or null if there is none. */

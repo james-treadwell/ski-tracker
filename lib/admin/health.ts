@@ -4,7 +4,7 @@
  */
 import { desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { ingestRuns, resortReports, resorts } from '../db/schema';
+import { ingestRuns, isTracked, resortReports, resorts } from '../db/schema';
 
 /** Every source/model a scheduled job records, with how often it should succeed (vercel.json). */
 export const EXPECTED_SOURCES = [
@@ -132,7 +132,11 @@ export async function getSourceStatuses(now = new Date()): Promise<SourceStatus[
 }
 
 export async function getResortOptions() {
-  return db.select({ id: resorts.id, name: resorts.name, timezone: resorts.timezone }).from(resorts).orderBy(resorts.name);
+  return db
+    .select({ id: resorts.id, name: resorts.name, timezone: resorts.timezone })
+    .from(resorts)
+    .where(isTracked)
+    .orderBy(resorts.name);
 }
 
 export async function getRecentReports(limit = 10) {
