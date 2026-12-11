@@ -50,6 +50,13 @@
       "when": 1797008795232,
       "tag": "0006_resort_snotel_status",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797012339711,
+      "tag": "0007_resort_search",
+      "breakpoints": true
     }
   ]
 }
