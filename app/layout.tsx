@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { UnitToggle } from "@/components/unit-toggle";
 import { getUnits } from "@/lib/units-server";
-import { OpenMeteoAttribution } from "@/components/attribution";
+import { OpenMeteoAttribution, OpenSkiMapAttribution } from "@/components/attribution";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -52,6 +52,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </p>
             <p>
               Forecast discussions from the National Weather Service. Snow observations from USDA NRCS SNOTEL. Avalanche danger from CAIC via avalanche.org.
+            </p>
+            <p>
+              <OpenSkiMapAttribution />.
             </p>
           </div>
         </footer>
