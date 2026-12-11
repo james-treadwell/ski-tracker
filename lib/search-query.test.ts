@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_QUERY_LENGTH, parseSearchQuery } from './search';
+import { MAX_QUERY_LENGTH, parseSearchQuery } from './search-query';
 
 describe('parseSearchQuery', () => {
   it('trims and lowercases the query', () => {

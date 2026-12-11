@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { db } from '@/lib/db/client';
-import { parseSearchQuery, searchSql, setFuzzyThreshold, type SearchResult } from '@/lib/search';
+import { searchSql, setFuzzyThreshold } from '@/lib/search';
+import { parseSearchQuery, type SearchResult } from '@/lib/search-query';
 
 /**
  * Results for a query are the same for everyone and change only when the importer runs, so the CDN

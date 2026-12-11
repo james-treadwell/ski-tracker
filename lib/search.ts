@@ -10,10 +10,10 @@
  * Jackson Hole before Welch Village.
  */
 import { sql } from 'drizzle-orm';
+import type { SearchQuery } from './search-query';
 
-export const MIN_QUERY_LENGTH = 2;
-export const MAX_QUERY_LENGTH = 64;
-export const SEARCH_LIMIT = 10;
+/** Most results a search returns. */
+const SEARCH_LIMIT = 10;
 
 /**
  * strict_word_similarity a name or town needs to count as a typo match. Over 856 one-letter typos of
@@ -21,31 +21,6 @@ export const SEARCH_LIMIT = 10;
  * default of 0.5 does so 49.3% of the time.
  */
 const FUZZY_THRESHOLD = 0.25;
-
-/** Lowercase words of letters and digits separated by single spaces, at least MIN_QUERY_LENGTH long. */
-export type SearchQuery = string & { readonly __brand: 'SearchQuery' };
-
-export interface SearchResult {
-  slug: string;
-  name: string;
-  /** Two-letter state code. */
-  state: string;
-  /** The towns OpenSkiMap names for the resort, comma-separated, or null. */
-  town: string | null;
-  tracked: boolean;
-}
-
-/** The query to search for, or null when too short to search. Punctuation and case are dropped. */
-export function parseSearchQuery(raw: string | null): SearchQuery | null {
-  const words = (raw ?? '')
-    .trim()
-    .slice(0, MAX_QUERY_LENGTH)
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-  const query = words.join(' ');
-  return query.length >= MIN_QUERY_LENGTH ? (query as SearchQuery) : null;
-}
 
 /** Run in the same transaction as searchSql: sets the threshold of the <<% operator it filters with. */
 export const setFuzzyThreshold = sql`SELECT set_config('pg_trgm.strict_word_similarity_threshold', ${String(FUZZY_THRESHOLD)}, true)`;
