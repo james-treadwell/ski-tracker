@@ -10,6 +10,7 @@ import { eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../lib/db/client';
 import { forecastPoints, resorts, resortStations, snotelStations } from '../lib/db/schema';
+import { haversineKm } from '../lib/geo';
 import { loadTrackedResorts, type TrackedResort } from './tracked-resorts';
 
 const USER_AGENT = process.env.NWS_USER_AGENT ?? 'snowcast/0.1 (seed script)';
@@ -85,15 +86,6 @@ async function fetchSnotelStations(states: string[]) {
 // ---------------------------------------------------------------------------
 // Geo
 // ---------------------------------------------------------------------------
-
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371;
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
 
 type Station = Awaited<ReturnType<typeof fetchSnotelStations>>[number];
 
