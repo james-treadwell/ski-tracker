@@ -9,7 +9,7 @@
  * Data © OpenStreetMap contributors, ODbL.
  */
 import { z } from 'zod';
-import { haversineKm } from '../geo';
+import { haversineKm } from '../geo/distance';
 
 export const SKI_AREAS_URL = 'https://tiles.openskimap.org/geojson/ski_areas.geojson';
 
