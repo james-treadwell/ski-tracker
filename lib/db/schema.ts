@@ -80,8 +80,14 @@ export const resorts = pgTable(
     /** Catalog the row came from ("openskimap") and its id there; null for a row with no catalog link. */
     source: text('source'),
     sourceId: text('source_id'),
+    /** The catalog's nearby towns, comma-separated (e.g. "Teton Village"), for search; '' if it lists none. */
+    aliases: text('aliases').notNull().default(''),
   },
-  (t) => [uniqueIndex('resorts_source_uq').on(t.source, t.sourceId)],
+  (t) => [
+    uniqueIndex('resorts_source_uq').on(t.source, t.sourceId),
+    index('resorts_name_trgm_idx').using('gin', t.name.op('gin_trgm_ops')),
+    index('resorts_aliases_trgm_idx').using('gin', t.aliases.op('gin_trgm_ops')),
+  ],
 );
 
 /** The resorts the jobs forecast and the site lists. */

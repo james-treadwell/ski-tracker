@@ -13,7 +13,7 @@ interface Spec {
   name?: string | null;
   status?: string | null;
   activities?: string[];
-  places?: { iso3166_1Alpha2: string | null; iso3166_2: string | null }[];
+  places?: { iso3166_1Alpha2: string | null; iso3166_2: string | null; localized?: unknown }[];
   min?: number | null;
   max?: number | null;
   geometry?: Geometry;
@@ -57,7 +57,7 @@ describe('parseSkiAreas', () => {
   it('turns a Point area into a ski area with rounded coordinates and elevations', () => {
     const { areas, filtered } = parseSkiAreas(collection({ id: id(7), name: ' Eldora ' }));
     expect(areas).toEqual([
-      { sourceId: id(7), name: 'Eldora', state: 'CO', lat: 39.65432, lon: -106.12346, baseElevM: 2500, summitElevM: 3101 },
+      { sourceId: id(7), name: 'Eldora', state: 'CO', lat: 39.65432, lon: -106.12346, baseElevM: 2500, summitElevM: 3101, aliases: '' },
     ]);
     expect(filtered).toEqual(counts({}));
   });
@@ -83,6 +83,21 @@ describe('parseSkiAreas', () => {
       { iso3166_1Alpha2: 'US', iso3166_2: 'US-WY' },
     ];
     expect(parseSkiAreas(collection({ places })).areas[0].state).toBe('ID');
+  });
+
+  it("names the towns of the area's places once each, in file order", () => {
+    const place = (locality: string | null) => ({
+      iso3166_1Alpha2: 'US',
+      iso3166_2: 'US-WY',
+      localized: { en: { region: 'Wyoming', country: 'United States', locality } },
+    });
+    const places = [place('Teton Village'), place(null), place(' Jackson '), place('Teton Village'), place('  ')];
+    expect(parseSkiAreas(collection({ places })).areas[0].aliases).toBe('Teton Village, Jackson');
+  });
+
+  it('gives an area whose places name no town empty aliases', () => {
+    const places = [{ iso3166_1Alpha2: 'US', iso3166_2: 'US-WY', localized: { en: null } }];
+    expect(parseSkiAreas(collection({ places })).areas[0].aliases).toBe('');
   });
 
   it('counts each left-out feature under the first reason that applies', () => {

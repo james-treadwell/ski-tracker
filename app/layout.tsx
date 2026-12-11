@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { Suspense } from "react";
+import { ResortSearch } from "@/components/resort-search";
 import { UnitToggle } from "@/components/unit-toggle";
 import { getUnits } from "@/lib/units-server";
 import { OpenMeteoAttribution, OpenSkiMapAttribution } from "@/components/attribution";
@@ -35,10 +36,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/" className="font-heading text-base font-semibold tracking-tight">
               Snowcast
             </Link>
-            {/* The cookie is request-time data; the rest of the page still prerenders. */}
-            <Suspense fallback={<UnitToggle units={null} />}>
-              <CurrentUnitToggle />
-            </Suspense>
+            <div className="flex items-center gap-2">
+              <ResortSearch />
+              {/* The cookie is request-time data; the rest of the page still prerenders. */}
+              <Suspense fallback={<UnitToggle units={null} />}>
+                <CurrentUnitToggle />
+              </Suspense>
+            </div>
           </div>
         </header>
         {children}
