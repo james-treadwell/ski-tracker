@@ -166,10 +166,10 @@ async function ingestNwsGridpoints(): Promise<RunSummary> {
   });
 }
 
-/** Latest AFD per office; keeps the newest 5 per office. */
+/** Latest AFD per tracked resort's office; keeps the newest 5 per office. */
 async function ingestNwsDiscussions(): Promise<RunSummary> {
   return trackRun({ source: 'nws-afd' }, async ({ addCalls }) => {
-    const offices = (await db.selectDistinct({ office: resorts.nwsOffice }).from(resorts))
+    const offices = (await db.selectDistinct({ office: resorts.nwsOffice }).from(resorts).where(isTracked))
       .map((r) => r.office)
       .filter((o): o is string => o !== null);
 
@@ -223,10 +223,16 @@ export async function dailyObservations(): Promise<RunSummary[]> {
   return [...fetched, rollup, verify, prune];
 }
 
-/** Re-fetches the last few days for every linked station and upserts, so late QC corrections overwrite. */
+/** Re-fetches the last few days for every station linked to a tracked resort and upserts, so late QC corrections overwrite. */
 async function ingestSnotel(): Promise<RunSummary> {
   return trackRun({ source: 'snotel' }, async ({ addCalls }) => {
-      const triplets = (await db.selectDistinct({ triplet: resortStations.triplet }).from(resortStations)).map((r) => r.triplet);
+      const triplets = (
+        await db
+          .selectDistinct({ triplet: resortStations.triplet })
+          .from(resortStations)
+          .innerJoin(resorts, eq(resorts.id, resortStations.resortId))
+          .where(isTracked)
+      ).map((r) => r.triplet);
       if (triplets.length === 0) return { rows: 0 };
 
       const end = new Date().toISOString().slice(0, 10);
