@@ -179,6 +179,7 @@ The response lists each run with its status, rows written, calls used and durati
 | `npm test` | Vitest unit tests (sources, job plumbing, rollup) |
 | `npm run lint` | ESLint |
 | `npm run seed` | `scripts/seed-resorts.ts` with `.env.local` loaded |
+| `npm run enrich:resorts` | NWS grid and SNOTEL stations (within 50 km) for imported resorts; `-- --dry-run` writes nothing |
 | `npx drizzle-kit generate` | Create a migration after editing `lib/db/schema.ts` |
 | `npx drizzle-kit migrate` | Apply pending migrations |
 
@@ -189,6 +190,7 @@ app/api/jobs/<name>/route.ts  Scheduled job routes (thin wrappers)
 app/api/resorts/              Read API routes (thin wrappers over lib/queries.ts)
 lib/db/schema.ts              All tables (Drizzle)
 lib/db/client.ts              Drizzle over Neon HTTP
+lib/geo/                      Distance, NWS /points and SNOTEL station lookups shared by the scripts
 lib/sources/                  API clients: openMeteo.ts, nws.ts, snotel.ts, avalanche.ts (Zod-validated)
 lib/jobs/run.ts               Auth, ingest_runs tracking, job response
 lib/jobs/ingest.ts            Job bodies
