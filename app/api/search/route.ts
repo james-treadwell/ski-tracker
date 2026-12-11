@@ -16,7 +16,10 @@ export async function GET(request: NextRequest) {
 
   const start = performance.now();
   // One HTTP round trip and one transaction, so the threshold applies to the search.
-  const [, { rows }] = await db.batch([db.execute(setFuzzyThreshold), db.execute<SearchResult & Record<string, unknown>>(searchSql(query))]);
+  const [, { rows }] = await db.batch([
+    db.execute(setFuzzyThreshold),
+    db.execute<SearchResult & Record<string, unknown>>(searchSql(query)),
+  ]);
   const dbMs = performance.now() - start;
 
   return Response.json(
