@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest",
-    "seed": "tsx --env-file=.env.local scripts/seed-resorts.ts"
+    "seed": "tsx --env-file=.env.local scripts/seed-resorts.ts",
+    "import:ski-areas": "tsx --env-file=.env.local scripts/import-ski-areas.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -28,6 +29,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@photostructure/tz-lookup": "^11.8.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
