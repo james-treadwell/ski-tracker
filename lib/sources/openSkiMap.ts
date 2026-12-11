@@ -5,7 +5,8 @@
  *
  * properties.id is a stable 40-hex id, except on areas OpenSkiMap generates around unassigned runs,
  * which have no name, no sources and a UUID that isn't kept from one build to the next. statistics.minElevation/maxElevation are metres over the
- * area's runs and lifts; they are missing when OpenSkiMap linked no runs or lifts to the area.
+ * area's runs and lifts; they are missing when OpenSkiMap linked no runs or lifts to the area. Each of
+ * places[] may name a nearby town in localized.en.locality.
  * Data © OpenStreetMap contributors, ODbL.
  */
 import { z } from 'zod';
@@ -38,7 +39,13 @@ const Feature = z.object({
     name: z.string().nullable(),
     status: z.string().nullable(),
     activities: z.array(z.string()),
-    places: z.array(z.object({ iso3166_1Alpha2: z.string().nullish(), iso3166_2: z.string().nullish() })),
+    places: z.array(
+      z.object({
+        iso3166_1Alpha2: z.string().nullish(),
+        iso3166_2: z.string().nullish(),
+        localized: z.object({ en: z.object({ locality: z.string().nullish() }).nullish() }).nullish(),
+      }),
+    ),
     statistics: z.object({ minElevation: z.number().nullish(), maxElevation: z.number().nullish() }),
   }),
   geometry: Geometry,
@@ -59,6 +66,8 @@ export interface SkiArea {
   lon: number;
   baseElevM: number;
   summitElevM: number;
+  /** The distinct towns of the area's places, in file order, joined with ", "; '' if none is named. */
+  aliases: string;
 }
 
 /** Why a feature was left out, in the order the checks run: each feature counts once, for the first that applies. */
@@ -120,8 +129,9 @@ function toCandidate(raw: unknown): Candidate | FilterReason {
   if (summitElevM - baseElevM < MIN_VERTICAL_M) return 'low_vertical';
 
   const [lon, lat] = center(geometry).map(round5);
+  const towns = p.places.flatMap((place) => place.localized?.en?.locality?.trim() || []);
   return {
-    area: { sourceId: p.id, name, state, lat, lon, baseElevM, summitElevM },
+    area: { sourceId: p.id, name, state, lat, lon, baseElevM, summitElevM, aliases: [...new Set(towns)].join(', ') },
     isPoint: geometry.type === 'Point',
     vertical: summitElevM - baseElevM,
     nameKey: nameKey(name),
