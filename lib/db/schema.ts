@@ -4,6 +4,7 @@ import {
   doublePrecision,
   index,
   integer,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -82,6 +83,8 @@ export const resorts = pgTable(
     sourceId: text('source_id'),
     /** The catalog's nearby towns, comma-separated (e.g. "Teton Village"), for search; '' if it lists none. */
     aliases: text('aliases').notNull().default(''),
+    /** On-demand resorts: when a page view last claimed a forecast refresh (lib/on-demand.ts). */
+    refreshClaimedAt: tstz('refresh_claimed_at'),
   },
   (t) => [
     uniqueIndex('resorts_source_uq').on(t.source, t.sourceId),
@@ -152,9 +155,20 @@ export const ingestRuns = pgTable(
     status: text('status').notNull().default('running'),
     error: text('error'),
     callsUsed: integer('calls_used').notNull().default(0),
+    /** On-demand refresh runs only: the resort they fetched. Scheduled runs cover every tracked resort. */
+    resortId: integer('resort_id').references(() => resorts.id, { onDelete: 'set null' }),
   },
-  (t) => [index('ingest_runs_source_started_idx').on(t.source, t.startedAt)],
+  (t) => [
+    index('ingest_runs_source_started_idx').on(t.source, t.startedAt),
+    index('ingest_runs_resort_idx').on(t.resortId),
+  ],
 );
+
+/** Calls reserved from the on-demand share of the Open-Meteo budget, per UTC day (lib/budget.ts). */
+export const openMeteoOnDemand = pgTable('open_meteo_on_demand', {
+  day: date('day').primaryKey(),
+  calls: numeric('calls', { precision: 10, scale: 2, mode: 'number' }).notNull().default(0),
+});
 
 /** Raw model output; rows older than 48h deleted. */
 export const forecastHourly = pgTable(

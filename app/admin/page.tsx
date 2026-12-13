@@ -16,7 +16,7 @@ import {
   type Health,
 } from "@/lib/admin/health";
 import { utcToZonedLocal } from "@/lib/admin/reports";
-import { OPEN_METEO_DAILY_LIMIT, OPEN_METEO_WARN_AT, openMeteoUsage } from "@/lib/budget";
+import { type DayUsage, OPEN_METEO_DAILY_LIMIT, SHARES, openMeteoUsage } from "@/lib/budget";
 import { formatSnow } from "@/lib/format";
 import type { Units } from "@/lib/units";
 import { getUnits } from "@/lib/units-server";
@@ -120,7 +120,7 @@ async function AdminBody() {
         </Card>
         <RecentReports reports={reports} units={units} />
       </div>
-      <HealthCard statuses={statuses} now={now} callsToday={usage.total} />
+      <HealthCard statuses={statuses} now={now} usage={usage} />
       <RunsCard runs={runs} now={now} />
     </>
   );
@@ -181,14 +181,15 @@ function HealthBadge({ health }: { health: Health }) {
 function HealthCard({
   statuses,
   now,
-  callsToday,
+  usage,
 }: {
   statuses: Awaited<ReturnType<typeof getSourceStatuses>>;
   now: Date;
-  callsToday: number;
+  usage: DayUsage;
 }) {
   const problems = statuses.filter((s) => s.health !== "ok").length;
-  const overBudget = callsToday > OPEN_METEO_WARN_AT;
+  const overBudget = usage.scheduled > SHARES.scheduled;
+  const n = (x: number) => x.toLocaleString("en-US");
   return (
     <Card>
       <CardHeader>
@@ -197,10 +198,9 @@ function HealthCard({
           {problems === 0 ? "Everything has succeeded on schedule." : `${problems} source${problems === 1 ? "" : "s"} need a look.`}{" "}
           Stale means a success is overdue by more than one run.
           <span className={`mt-1 block tabular-nums ${overBudget ? "font-medium text-destructive" : ""}`}>
-            Open-Meteo today (UTC): {callsToday.toLocaleString("en-US")} of {OPEN_METEO_DAILY_LIMIT.toLocaleString("en-US")} calls
-            {overBudget
-              ? `, over the ${OPEN_METEO_WARN_AT.toLocaleString("en-US")} warning level; short-range is skipping odd hours.`
-              : ` (warning above ${OPEN_METEO_WARN_AT.toLocaleString("en-US")}).`}
+            Open-Meteo today (UTC): {n(usage.total)} of {n(OPEN_METEO_DAILY_LIMIT)} calls; scheduled {n(usage.scheduled)} of{" "}
+            {n(SHARES.scheduled)}
+            {overBudget ? " (over, so short-range is skipping odd hours)" : ""}, on-demand {n(usage.onDemand)} of {n(SHARES.on_demand)}.
           </span>
         </CardDescription>
       </CardHeader>
