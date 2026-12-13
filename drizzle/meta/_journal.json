@@ -71,6 +71,13 @@
       "when": 1797186699887,
       "tag": "0009_resort_views",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797187254057,
+      "tag": "0010_promotion_plans",
+      "breakpoints": true
     }
   ]
 }

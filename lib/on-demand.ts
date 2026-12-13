@@ -212,15 +212,19 @@ export async function refreshResort(slug: string, store: RefreshStore = dbRefres
 // Database
 // ---------------------------------------------------------------------------
 
-/** Create (or move, after a re-import) a resort's three forecast points; returns them. Idempotent. */
-export async function ensureForecastPoints(resort: Parameters<typeof forecastPointsFor>[0]): Promise<StoredPoint[]> {
-  return db
+/** The statement creating (or moving, after a re-import) resorts' three forecast points. Idempotent. */
+export const upsertForecastPoints = (rs: Parameters<typeof forecastPointsFor>[0][]) =>
+  db
     .insert(forecastPoints)
-    .values(forecastPointsFor(resort))
+    .values(rs.flatMap(forecastPointsFor))
     .onConflictDoUpdate({
       target: [forecastPoints.resortId, forecastPoints.band],
       set: { lat: sql`excluded.lat`, lon: sql`excluded.lon`, elevM: sql`excluded.elev_m` },
-    })
+    });
+
+/** Create (or move) a resort's three forecast points; returns them. */
+export async function ensureForecastPoints(resort: Parameters<typeof forecastPointsFor>[0]): Promise<StoredPoint[]> {
+  return upsertForecastPoints([resort])
     .returning({ id: forecastPoints.id, band: forecastPoints.band, lat: forecastPoints.lat, lon: forecastPoints.lon, elevM: forecastPoints.elevM });
 }
 

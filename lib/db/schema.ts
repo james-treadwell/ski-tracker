@@ -1,9 +1,12 @@
 import { eq } from 'drizzle-orm';
+import type { TierPlan } from '../promotion';
 import {
+  boolean,
   date,
   doublePrecision,
   index,
   integer,
+  jsonb,
   numeric,
   pgEnum,
   pgTable,
@@ -179,6 +182,14 @@ export const resortViews = pgTable(
   },
   (t) => [primaryKey({ columns: [t.resortId, t.day] })],
 );
+
+/** Each nightly run of the promotions job (lib/promotion.ts): its plan, and whether it was applied. */
+export const promotionPlans = pgTable('promotion_plans', {
+  id: serial('id').primaryKey(),
+  createdAt: tstz('created_at').defaultNow(),
+  applied: boolean('applied').notNull(),
+  plan: jsonb('plan').$type<TierPlan>().notNull(),
+});
 
 /** Calls reserved from the on-demand share of the Open-Meteo budget, per UTC day (lib/budget.ts). */
 export const openMeteoOnDemand = pgTable('open_meteo_on_demand', {

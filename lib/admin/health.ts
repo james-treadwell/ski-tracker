@@ -25,6 +25,7 @@ export const EXPECTED_SOURCES = [
   { job: 'observations', source: 'rollup-daily', model: null, everyH: 24 },
   { job: 'observations', source: 'verify', model: null, everyH: 24 },
   { job: 'observations', source: 'prune-hourly', model: null, everyH: 24 },
+  { job: 'promotions', source: 'promotions', model: null, everyH: 24 },
 ] as const;
 
 /** Hobby schedules can start up to 15 minutes late; a run can take a few more. */

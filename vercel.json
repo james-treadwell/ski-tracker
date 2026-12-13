@@ -27,6 +27,12 @@
       "timezone": "America/Denver",
       "path": "/api/jobs/observations",
       "requestMethod": "GET"
+    },
+    "promotions": {
+      "schedule": "30 2 * * *",
+      "timezone": "America/Denver",
+      "path": "/api/jobs/promotions",
+      "requestMethod": "GET"
     }
   }
 }
