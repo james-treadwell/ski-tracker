@@ -21,7 +21,6 @@ import { db } from './db/client';
 import { blendedForecast, ensemble6h, forecastHourly, forecastPoints, ingestRuns, resorts } from './db/schema';
 import { isFresh, type RefreshStatus } from './forecast-refresh';
 import { BLEND_ENSEMBLES, BLEND_FIELDS, ENSEMBLE_DAYS, RUN_SOURCES, runBlend } from './jobs/blend';
-import { insertChunked } from './jobs/run';
 import {
   ALL_FORECAST_MODELS,
   type CallMeter,
@@ -307,19 +306,17 @@ export const dbRefreshStore: RefreshStore = {
     const windows = BLEND_ENSEMBLES.flatMap((model) =>
       (fetched.ensemble.byModel[model] ?? []).map((w) => ({ runId: runId.get(model)!, pointId: mid.id, model, ...w })),
     );
-    const inserts: Promise<unknown>[] = [];
-    const statements = [
+    const hourlyInserts = [];
+    for (let i = 0; i < hourly.length; i += INSERT_CHUNK) hourlyInserts.push(db.insert(forecastHourly).values(hourly.slice(i, i + INSERT_CHUNK)));
+    // neon-http runs a batch as one transaction.
+    await db.batch([
       db.insert(ingestRuns).values(
         runs.map((r) => ({ ...common, ...r, id: runId.get(r.model)!, initTime: fetched.initTimes[r.model], status: 'ok' })),
       ),
+      ...hourlyInserts,
       ...(windows.length ? [db.insert(ensemble6h).values(windows)] : []),
       accounting,
-    ];
-    const chunks: (typeof hourly)[] = [];
-    await insertChunked(hourly, INSERT_CHUNK, async (chunk) => void chunks.push(chunk));
-    void inserts;
-    // neon-http runs a batch as one transaction.
-    await db.batch([statements[0], ...chunks.map((c) => db.insert(forecastHourly).values(c)), ...statements.slice(1)]);
+    ]);
   },
 
   async blend(resortId) {

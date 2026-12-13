@@ -164,6 +164,22 @@ export const ingestRuns = pgTable(
   ],
 );
 
+/**
+ * Resort page views per UTC day, any tier: each page view POSTs /api/resorts/[slug]/refresh once.
+ * The nightly promotions job (lib/promotion.ts) ranks on-demand resorts by these.
+ */
+export const resortViews = pgTable(
+  'resort_views',
+  {
+    resortId: integer('resort_id')
+      .notNull()
+      .references(() => resorts.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    views: integer('views').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.resortId, t.day] })],
+);
+
 /** Calls reserved from the on-demand share of the Open-Meteo budget, per UTC day (lib/budget.ts). */
 export const openMeteoOnDemand = pgTable('open_meteo_on_demand', {
   day: date('day').primaryKey(),
