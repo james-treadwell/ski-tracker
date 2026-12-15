@@ -23,7 +23,10 @@ import { FORECAST_TAG } from './queries';
 import { ensembleCallWeight, forecastCallWeight, type ForecastModel, type Horizon } from './sources/openMeteo';
 
 const DAY_MS = 86_400_000;
-/** Days of views (today included, UTC) that count. */
+/**
+ * A resort is demoted only after this many full days without a view. Views are counted by UTC day, so
+ * the window is the VIEW_WINDOW_DAYS days before today plus today so far.
+ */
 export const VIEW_WINDOW_DAYS = 14;
 /** How many of the most viewed on-demand resorts that didn't fit a plan lists. */
 const LEFT_OUT_SHOWN = 10;
@@ -67,7 +70,7 @@ export interface TierCandidate {
   tier: Tier;
   /** In SEED_SLUGS: never demoted. */
   seed: boolean;
-  /** Page views in the last VIEW_WINDOW_DAYS UTC days. */
+  /** Page views from viewWindowStart(now) through today. */
   views: number;
   /** The last UTC day with a view (YYYY-MM-DD), any time; null if never viewed. */
   lastViewed: string | null;
@@ -100,8 +103,12 @@ export interface TierPlan {
 
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
-/** The first UTC day whose views count on `now`: the window is that day through today. */
-export const viewWindowStart = (now: Date) => utcDay(new Date(now.getTime() - (VIEW_WINDOW_DAYS - 1) * DAY_MS));
+/**
+ * The first UTC day whose views count on `now`: the window is that day through today. Starting
+ * VIEW_WINDOW_DAYS whole days back means a resort with no views in it went unviewed for at least that
+ * long, whatever time of day the job runs.
+ */
+export const viewWindowStart = (now: Date) => utcDay(new Date(now.getTime() - VIEW_WINDOW_DAYS * DAY_MS));
 
 /** Most views first, then most recently viewed, then A–Z by slug. */
 const byDemand = (a: TierCandidate, b: TierCandidate) =>

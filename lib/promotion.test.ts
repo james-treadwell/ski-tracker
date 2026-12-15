@@ -65,12 +65,20 @@ describe('SEED_SLUGS', () => {
   });
 });
 
+const utcDayOf = (d: Date) => d.toISOString().slice(0, 10);
+
 describe('viewWindowStart', () => {
-  it('counts 14 UTC days: today and the 13 before it', () => {
-    expect(viewWindowStart(new Date('2026-12-13T00:00:00Z'))).toBe('2026-11-30');
-    expect(viewWindowStart(NOW)).toBe('2026-11-30');
-    expect(viewWindowStart(new Date('2026-12-13T23:59:59Z'))).toBe('2026-11-30');
-    expect(viewWindowStart(new Date('2026-12-14T00:00:00Z'))).toBe('2026-12-01');
+  it('counts today and the 14 UTC days before it', () => {
+    expect(viewWindowStart(new Date('2026-12-13T00:00:00Z'))).toBe('2026-11-29');
+    expect(viewWindowStart(NOW)).toBe('2026-11-29');
+    expect(viewWindowStart(new Date('2026-12-13T23:59:59Z'))).toBe('2026-11-29');
+    expect(viewWindowStart(new Date('2026-12-14T00:00:00Z'))).toBe('2026-11-30');
+  });
+
+  it('never drops a view from less than 14 days ago, at the hour the job runs', () => {
+    const run = new Date('2026-12-13T09:30:00Z'); // 2:30 AM MT
+    const lastView = new Date('2026-11-29T23:59:00Z'); // 13 days 9.5 hours before the run
+    expect(utcDayOf(lastView) >= viewWindowStart(run)).toBe(true);
   });
 });
 
@@ -78,11 +86,11 @@ describe('planTiers', () => {
   it('never demotes a seed resort; demotes other tracked resorts with no views in the window', () => {
     const candidates = [
       ...seeds(20),
-      resort('stale', 'tracked', 0, '2026-11-29'), // last view a day before the window
-      resort('kept', 'tracked', 1, '2026-11-30'), // a view on the window's first day
+      resort('stale', 'tracked', 0, '2026-11-28'), // last view a day before the window
+      resort('kept', 'tracked', 1, '2026-11-29'), // a view on the window's first day
     ];
     const p = plan(candidates);
-    expect(p.demotions).toEqual([{ slug: 'stale', name: 'STALE', lastViewed: '2026-11-29' }]);
+    expect(p.demotions).toEqual([{ slug: 'stale', name: 'STALE', lastViewed: '2026-11-28' }]);
     expect(p.trackedBefore).toBe(22);
     expect(p.trackedAfter).toBe(21);
   });
