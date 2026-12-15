@@ -152,10 +152,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Retry-After, until RETRY_BUDGET_MS of waiting is used. Open-Meteo answers busy periods (around
  * 00Z/12Z and on the hour) with "429: Too many concurrent requests", which clears within seconds.
  */
-async function getJson(url: string, onAttempt?: () => void): Promise<unknown> {
+async function getJson(url: string, onAttempt?: () => void | Promise<void>): Promise<unknown> {
   let waited = 0;
   for (let attempt = 1; ; attempt++) {
-    onAttempt?.(); // every attempt counts against the budget, retries and failures included
+    // Every attempt counts against the budget, retries and failures included. A meter that throws
+    // (on-demand share used up) stops the request before it's sent.
+    await onAttempt?.();
     let err: Error;
     let retryAfterMs: number | null = null;
     let res: Response | null = null;
@@ -187,7 +189,12 @@ const LocationMeta = z.object({ location_id: z.number().int().nonnegative().opti
  * array; each element after the first carries location_id (its index in the request). Returns the
  * parsed elements in request order.
  */
-async function getLocations<T>(url: string, count: number, schema: z.ZodType<T>, onAttempt?: () => void): Promise<T[]> {
+async function getLocations<T>(
+  url: string,
+  count: number,
+  schema: z.ZodType<T>,
+  onAttempt?: () => void | Promise<void>,
+): Promise<T[]> {
   const body = await getJson(url, onAttempt);
   const items: unknown[] = Array.isArray(body) ? body : [body];
   if (items.length !== count) throw new Error(`Open-Meteo returned ${items.length} locations, expected ${count}`);
@@ -241,8 +248,8 @@ export function callWeight({ series, days, locations }: { series: number; days: 
   return Math.max(1, Math.max(v, (days / 14) * v)) * locations;
 }
 
-/** Called with each request attempt's weight in calls, as it's made. */
-export type CallMeter = (calls: number) => void;
+/** Called with each request attempt's weight in calls before it's sent; throwing stops the request. */
+export type CallMeter = (calls: number) => void | Promise<void>;
 
 // ---------------------------------------------------------------------------
 // Deterministic forecast
@@ -256,10 +263,20 @@ const FORECAST_VARS = {
   t700C: { name: 'temperature_700hPa', unit: '°C' },
   freezingLevelM: { name: 'freezing_level_height', unit: 'm' },
 } as const;
-type ForecastField = keyof typeof FORECAST_VARS;
+export type ForecastField = keyof typeof FORECAST_VARS;
 const FORECAST_FIELDS = Object.keys(FORECAST_VARS) as ForecastField[];
 
-/** One hour of one model; matches forecast_hourly's raw columns. Null where the model has no value. */
+/** Weight of one fetchForecastMany request: every field of every model counts as a series. */
+export function forecastCallWeight(
+  models: readonly ForecastModel[],
+  horizon: Horizon,
+  locations: number,
+  fields: readonly ForecastField[] = FORECAST_FIELDS,
+): number {
+  return callWeight({ series: models.length * fields.length, days: horizonDays(horizon), locations });
+}
+
+/** One hour of one model; matches forecast_hourly's raw columns. Null where the model has no value or it wasn't requested. */
 export type HourlyForecast = { validTime: Date } & Record<ForecastField, number | null>;
 
 export interface ForecastResult {
@@ -280,15 +297,18 @@ export async function fetchForecast(
 
 /**
  * Forecasts for many points, up to 100 per request (one request instead of one per point). Results
- * are in the same order as `points`. `meter` gets each request attempt's call weight.
+ * are in the same order as `points`. `meter` gets each request attempt's call weight. `fields` narrows
+ * the variables requested (and paid for); the rest come back null.
  */
 export async function fetchForecastMany(
   points: readonly ForecastPoint[],
   models: readonly ForecastModel[] = ALL_FORECAST_MODELS,
   horizon: Horizon = {},
   meter?: CallMeter,
+  fields: readonly ForecastField[] = FORECAST_FIELDS,
 ): Promise<ForecastResult[]> {
   if (models.length === 0) throw new Error('fetchForecast: no models requested');
+  if (fields.length === 0) throw new Error('fetchForecast: no fields requested');
   if (points.length === 0) return [];
   const ids = models.map((m) => FORECAST_MODELS[m]);
   // A single-model response has no suffix.
@@ -297,7 +317,8 @@ export async function fetchForecastMany(
   const keys: string[] = [];
   const units: Record<string, string> = {};
   for (const id of ids) {
-    for (const { name, unit } of Object.values(FORECAST_VARS)) {
+    for (const f of fields) {
+      const { name, unit } = FORECAST_VARS[f];
       keys.push(key(name, id));
       units[key(name, id)] = unit;
     }
@@ -307,12 +328,12 @@ export async function fetchForecastMany(
   const parsed = [];
   for (const batch of chunk(points, MAX_LOCATIONS_PER_REQUEST)) {
     const params = baseParams(batch, horizon);
-    params.set('hourly', Object.values(FORECAST_VARS).map((v) => v.name).join(','));
+    params.set('hourly', fields.map((f) => FORECAST_VARS[f].name).join(','));
     params.set('models', ids.join(','));
-    const weight = callWeight({ series: keys.length, days: horizonDays(horizon), locations: batch.length });
+    const weight = forecastCallWeight(models, horizon, batch.length, fields);
     parsed.push(...(await getLocations(`${FORECAST_URL}?${params}`, batch.length, schema, () => meter?.(weight))));
   }
-  return parsed.map((json) => toForecastResult(json, models, ids, key));
+  return parsed.map((json) => toForecastResult(json, models, ids, key, fields));
 }
 
 function toForecastResult(
@@ -320,6 +341,7 @@ function toForecastResult(
   models: readonly ForecastModel[],
   ids: string[],
   key: (v: string, id: string) => string,
+  fields: readonly ForecastField[],
 ): ForecastResult {
   const hourly = json.hourly as Record<string, (number | null)[]> & { time: number[] };
   const byModel = {} as Record<ForecastModel, HourlyForecast[]>;
@@ -330,7 +352,7 @@ function toForecastResult(
       const row = { validTime: new Date(t * 1000) } as HourlyForecast;
       let any = false;
       for (const f of FORECAST_FIELDS) {
-        const v = hourly[key(FORECAST_VARS[f].name, id)][i];
+        const v = fields.includes(f) ? hourly[key(FORECAST_VARS[f].name, id)][i] : null;
         row[f] = v;
         if (v !== null) any = true;
       }
@@ -362,6 +384,11 @@ export interface Ensemble6h {
 
 export interface EnsembleResult {
   byModel: Record<EnsembleModel, Ensemble6h[]>;
+}
+
+/** Weight of one fetchEnsembleMany request for one model: every member counts as a series. */
+export function ensembleCallWeight(model: EnsembleModel, horizon: Horizon, locations: number): number {
+  return callWeight({ series: ENSEMBLE_MEMBERS[model], days: horizonDays(horizon), locations });
 }
 
 const EnsembleResponse = z.object({
@@ -463,7 +490,7 @@ export async function fetchEnsembleMany(
       const params = baseParams(batch, horizon);
       params.set('hourly', 'precipitation');
       params.set('models', ENSEMBLE_MODELS[model]);
-      const weight = callWeight({ series: ENSEMBLE_MEMBERS[model], days: horizonDays(horizon), locations: batch.length });
+      const weight = ensembleCallWeight(model, horizon, batch.length);
       const locations = await getLocations(`${ENSEMBLE_URL}?${params}`, batch.length, EnsembleResponse, () => meter?.(weight));
       locations.forEach(({ hourly }, i) => {
         const members = Object.entries(hourly)

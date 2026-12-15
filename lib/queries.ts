@@ -4,6 +4,7 @@
  *
  * Every query is cached ('use cache') and tagged. Jobs expire the tags when the data changes:
  *   - "forecast": short-range, after each blend (hourly)
+ *   - "forecast:<slug>": one resort's forecast, after an on-demand refresh of it (lib/on-demand.ts)
  *   - "conditions": observations, after SNOTEL (daily)
  *   - "nws": nws, after the forecast discussions (every 3 h)
  * cacheLife is only a backstop in case a revalidation is missed.
@@ -29,6 +30,8 @@ import {
 import { currentHourS, loadEnsemble, loadSeries } from './jobs/blend';
 
 export const FORECAST_TAG = 'forecast';
+/** One resort's forecast queries, so its refresh doesn't expire every other resort's. */
+export const forecastTag = (slug: string) => `${FORECAST_TAG}:${slug}`;
 export const CONDITIONS_TAG = 'conditions';
 export const NWS_TAG = 'nws';
 
@@ -51,6 +54,8 @@ const resortInfo = {
   baseElevM: resorts.baseElevM,
   summitElevM: resorts.summitElevM,
   timezone: resorts.timezone,
+  /** tracked: refreshed by the jobs. on_demand: refreshed when its page is viewed (lib/on-demand.ts). */
+  tier: resorts.tier,
 };
 
 /** blended_forecast columns a reader needs (no point id, no computed_at). */
@@ -90,7 +95,7 @@ const latest = (dates: Date[]) => dates.reduce<Date | null>((a, d) => (a && a > 
 // /api/resorts
 // ---------------------------------------------------------------------------
 
-/** Every resort, A–Z, with each band's blended totals (24h … 10d) for an index page. */
+/** Every tracked resort, A–Z, with each band's blended totals (24h … 10d) for an index page. */
 export async function getResorts() {
   'use cache';
   cacheTag(FORECAST_TAG);
@@ -108,6 +113,7 @@ export async function getResorts() {
     .from(resorts)
     .innerJoin(forecastPoints, eq(forecastPoints.resortId, resorts.id))
     .leftJoin(blendedForecast, and(eq(blendedForecast.pointId, forecastPoints.id), ne(blendedForecast.period, 'hourly')))
+    .where(isTracked)
     .orderBy(asc(resorts.name), asc(blendedForecast.validEnd));
 
   type Band = { band: (typeof rows)[number]['band']; elevM: number; totals: NonNullable<(typeof rows)[number]['total']>[] };
@@ -135,7 +141,7 @@ export const HEADLINE_BAND = 'mid' as const;
 export const POWDER_24H_CM = 6 * 2.54;
 
 /**
- * Every resort with its 24 h and 72 h blend per band, ranked by 72 h P50 at the headline band (most
+ * Every tracked resort with its 24 h and 72 h blend per band, ranked by 72 h P50 at the headline band (most
  * snow first; resorts without a blend last, then A–Z).
  */
 export async function getResortRankings() {
@@ -158,7 +164,8 @@ export async function getResortRankings() {
     .leftJoin(
       blendedForecast,
       and(eq(blendedForecast.pointId, forecastPoints.id), inArray(blendedForecast.period, ['24h', '72h'])),
-    );
+    )
+    .where(isTracked);
 
   type Range = { p10Cm: number; p50Cm: number; p90Cm: number };
   type Band = { band: (typeof rows)[number]['band']; elevM: number; next24h: Range | null; next72h: Range | null };
@@ -201,7 +208,7 @@ export async function getResortRankings() {
 /** One resort's blend for each band: hourly rows (72 h) and totals. Null for an unknown slug. */
 export async function getResortForecast(slug: string) {
   'use cache';
-  cacheTag(FORECAST_TAG);
+  cacheTag(FORECAST_TAG, forecastTag(slug));
   cacheLife('hours');
 
   const resort = await resortBySlug(slug);
@@ -241,7 +248,7 @@ export async function getResortForecast(slug: string) {
  */
 export async function getResortModels(slug: string) {
   'use cache';
-  cacheTag(FORECAST_TAG);
+  cacheTag(FORECAST_TAG, forecastTag(slug));
   cacheLife('hours');
 
   const resort = await resortBySlug(slug);
@@ -249,8 +256,8 @@ export async function getResortModels(slug: string) {
   const startS = currentHourS();
   const points = await pointsOf(resort.id);
   const [series, ensemble, skill] = await Promise.all([
-    loadSeries(startS, points.map((p) => p.id)),
-    loadEnsemble(startS, [resort.id]),
+    loadSeries(startS, { tier: resort.info.tier, resortId: resort.id }),
+    loadEnsemble(startS, { tier: resort.info.tier, resortId: resort.id }),
     db
       .select({ model: modelSkill.model, leadBucket: modelSkill.leadBucket, maeMm: modelSkill.maeMm, biasMm: modelSkill.biasMm, n: modelSkill.n, windowEnd: modelSkill.windowEnd })
       .from(modelSkill)

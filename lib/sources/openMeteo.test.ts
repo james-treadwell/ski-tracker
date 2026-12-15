@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { aggregateEnsemble6h, callWeight, fetchEnsemble, fetchEnsembleMany, fetchForecast, fetchForecastMany, percentile } from './openMeteo';
-
-const H = 3600;
-const T0 = Date.UTC(2026, 11, 3) / 1000; // 2026-12-03T00:00Z
+import { ALL_FORECAST_MODELS, aggregateEnsemble6h, callWeight, fetchEnsemble, fetchEnsembleMany, fetchForecast, fetchForecastMany, percentile } from './openMeteo';
+import { ensembleBody, forecastBody as body, H, T0 } from './openMeteo.fixtures';
 const point = { lat: 39.6403, lon: -106.3742, elevM: 3001 };
 
 function mockFetch(body: unknown, status = 200) {
@@ -67,22 +65,6 @@ describe('aggregateEnsemble6h', () => {
 });
 
 describe('fetchForecast', () => {
-  const time = [T0, T0 + H];
-  const vars = ['precipitation', 'snowfall', 'temperature_2m', 'temperature_850hPa', 'temperature_700hPa', 'freezing_level_height'];
-  const unitOf: Record<string, string> = { precipitation: 'mm', snowfall: 'cm', freezing_level_height: 'm' };
-  const body = (ids: string[], value: (v: string, id: string, i: number) => number | null) => {
-    const hourly: Record<string, unknown> = { time };
-    const hourly_units: Record<string, string> = { time: 'unixtime' };
-    for (const id of ids) {
-      for (const v of vars) {
-        const k = ids.length === 1 ? v : `${v}_${id}`;
-        hourly[k] = time.map((_, i) => value(v, id, i));
-        hourly_units[k] = unitOf[v] ?? '°C';
-      }
-    }
-    return { latitude: 39.64, longitude: -106.37, elevation: 3001, hourly_units, hourly };
-  };
-
   it('maps suffixed variables back to each model and drops hours past the horizon', async () => {
     const fetch = mockFetch(
       body(['ncep_hrrr_conus', 'ecmwf_ifs'], (v, id, i) => {
@@ -113,6 +95,18 @@ describe('fetchForecast', () => {
     expect(params.get('forecast_hours')).toBe('48');
     expect(params.has('forecast_days')).toBe(false);
     expect(meter.mock.calls).toEqual([[1]]); // 6 variables, 1 location
+  });
+
+  it('requests and pays for only the fields asked for; the others come back null', async () => {
+    const ids = ['ncep_hrrr_conus', 'ncep_nbm_conus', 'gfs_global', 'ecmwf_ifs', 'icon_seamless', 'gem_seamless'];
+    const only = ['precipitation', 'temperature_2m', 'temperature_700hPa', 'freezing_level_height'];
+    const fetch = mockFetch(body(ids, () => 2, only));
+    const meter = vi.fn();
+    const [res] = await fetchForecastMany([point], ALL_FORECAST_MODELS, { forecastDays: 11 }, meter, ['qpfMm', 'tempC', 't700C', 'freezingLevelM']);
+
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.get('hourly')).toBe(only.join(','));
+    expect(meter.mock.calls).toEqual([[2.4]]); // 4 fields × 6 models = 24 series, 11 days, 1 location
+    expect(res.byModel.gem[0]).toMatchObject({ qpfMm: 2, tempC: 2, t700C: 2, freezingLevelM: 2, snowfallCmRaw: null, t850C: null });
   });
 
   it('reads unsuffixed keys when a single model is requested', async () => {
@@ -157,10 +151,7 @@ describe('fetchForecast', () => {
 
 describe('fetchEnsemble', () => {
   it('makes one request per model and returns only percentiles', async () => {
-    const time = Array.from({ length: 13 }, (_, i) => T0 + i * H);
-    const hourly: Record<string, number[]> = { time, precipitation: time.map(() => 1) };
-    for (let m = 1; m <= 4; m++) hourly[`precipitation_member${String(m).padStart(2, '0')}`] = time.map(() => 1);
-    const fetch = mockFetch({ latitude: 0, longitude: 0, elevation: 3001, hourly_units: { precipitation: 'mm' }, hourly });
+    const fetch = mockFetch(ensembleBody());
 
     const meter = vi.fn();
     const res = await fetchEnsemble(point, ['gefs', 'geps'], {}, meter);
@@ -257,6 +248,17 @@ describe('retries', () => {
     const meter = vi.fn();
     await fetchEnsemble(point, ['ecmwf_ens'], { forecastDays: 10 }, meter);
     expect(meter.mock.calls).toEqual([[5.1], [5.1]]);
+  });
+
+  it('sends nothing once the meter refuses an attempt, retries included', async () => {
+    instantSleep();
+    const fetch = mockFetchSequence([busy, 429], [ok, 200]);
+    let allowed = 1;
+    const meter = async () => {
+      if (allowed-- <= 0) throw new Error('over budget');
+    };
+    await expect(fetchEnsemble(point, ['gefs'], { forecastDays: 10 }, meter)).rejects.toThrow('over budget');
+    expect(fetch).toHaveBeenCalledTimes(1); // the first attempt; its retry was refused before sending
   });
 
   it('honours Retry-After', async () => {

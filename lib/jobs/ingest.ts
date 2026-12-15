@@ -29,7 +29,7 @@ import { revalidateTag } from 'next/cache';
 import { CONDITIONS_TAG, FORECAST_TAG, NWS_TAG } from '../queries';
 import { writeSkill } from '../verify/skill';
 import { openMeteoUsage, shouldSkipShortRange } from '../budget';
-import { runBlend } from './blend';
+import { BLEND_ENSEMBLES, ENSEMBLE_DAYS, runBlend } from './blend';
 import { pruneRawHourly, rollupDaily } from './rollup';
 import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
 
@@ -45,21 +45,44 @@ const DISCUSSIONS_KEPT = 5;
 const SNOTEL_LOOKBACK_DAYS = 3;
 /** A resort this close to an avalanche zone, but outside it, still takes that zone's rating. */
 const AVY_MAX_GAP_KM = 5;
-/** Matches the blend's longest period (10d). */
-const ENSEMBLE_DAYS = 10;
 
-const pointColumns = { id: forecastPoints.id, lat: forecastPoints.lat, lon: forecastPoints.lon, elevM: forecastPoints.elevM };
-const allPoints = () => db.select(pointColumns).from(forecastPoints);
-const midPoints = () => db.select(pointColumns).from(forecastPoints).where(eq(forecastPoints.band, 'mid'));
+/**
+ * Tracked resorts' forecast points (or just their mid points): all the scheduled Open-Meteo jobs fetch.
+ * On-demand resorts' points are fetched by their own refreshes (lib/on-demand.ts).
+ */
+export const scheduledPoints = (band?: 'mid') =>
+  db
+    .select({ id: forecastPoints.id, lat: forecastPoints.lat, lon: forecastPoints.lon, elevM: forecastPoints.elevM })
+    .from(forecastPoints)
+    .innerJoin(resorts, eq(resorts.id, forecastPoints.resortId))
+    .where(and(isTracked, band && eq(forecastPoints.band, band)));
 
 // ---------------------------------------------------------------------------
 // Open-Meteo deterministic
 // ---------------------------------------------------------------------------
 
+/**
+ * What each scheduled Open-Meteo job fetches per run, at every tracked point (ensembles: every mid
+ * point). lib/promotion.ts prices a tracked resort from these.
+ */
+export const SHORT_RANGE_RUNS: readonly [ForecastModel, Horizon][] = [
+  ['hrrr', { forecastHours: 48 }],
+  ['nbm', { forecastHours: 48 }],
+];
+export const GLOBAL_RUNS: readonly [ForecastModel, Horizon][] = [
+  ['gfs', { forecastDays: 10 }],
+  ['ecmwf', { forecastDays: 10 }],
+  ['icon', { forecastDays: 10 }],
+  ['gem', { forecastDays: 10 }],
+  ['nbm', { forecastDays: 11 }],
+];
+/** For each of BLEND_ENSEMBLES. */
+export const ENSEMBLE_HORIZON: Horizon = { forecastDays: ENSEMBLE_DAYS };
+
 async function ingestForecastModel(model: ForecastModel, horizon: Horizon): Promise<RunSummary> {
   const initTime = await fetchModelInitTime(model);
   return trackRun({ source: 'open-meteo', model, initTime }, async ({ runId, addCalls }) => {
-    const points = await allPoints();
+    const points = await scheduledPoints();
     const results = await fetchForecastMany(points, [model], horizon, addCalls);
     const rows = results.flatMap((res, i) => res.byModel[model].map((h) => ({ runId, pointId: points[i].id, ...h })));
     await insertChunked(rows, INSERT_CHUNK, (chunk) => db.insert(forecastHourly).values(chunk));
@@ -68,12 +91,12 @@ async function ingestForecastModel(model: ForecastModel, horizon: Horizon): Prom
 }
 
 /**
- * Today's Open-Meteo total, or 0 (don't skip) if it can't be read: a failed check shouldn't stop the
- * forecasts.
+ * Today's scheduled Open-Meteo use, or 0 (don't skip) if it can't be read: a failed check shouldn't
+ * stop the forecasts. On-demand refreshes have their own share and don't count here.
  */
-async function callsToday(now: Date): Promise<number> {
+async function scheduledCallsToday(now: Date): Promise<number> {
   try {
-    return (await openMeteoUsage(now)).total;
+    return (await openMeteoUsage(now)).scheduled;
   } catch (err) {
     console.error('[budget] could not read today\'s Open-Meteo usage:', err);
     return 0;
@@ -81,21 +104,20 @@ async function callsToday(now: Date): Promise<number> {
 }
 
 /**
- * Hourly: HRRR and NBM for the next 48 h at every point, then the blend, then the "forecast" cache
+ * Hourly: HRRR and NBM for the next 48 h at every tracked point, then the blend, then the "forecast" cache
  * tag is expired so the next page visit reads the new blend. The blend runs even if an ingest
  * failed: it uses each model's latest good run, and the hour has moved on regardless.
  *
- * Over the Open-Meteo budget (lib/budget.ts), odd UTC hours skip the requests and record a
- * "budget-skip" run instead; the blend still runs.
+ * Over the scheduled share of the Open-Meteo budget (lib/budget.ts), odd UTC hours skip the
+ * requests and record a "budget-skip" run instead; the blend still runs.
  */
 export async function shortRange(): Promise<RunSummary[]> {
-  const models = ['hrrr', 'nbm'] as const;
   const now = new Date();
-  const used = await callsToday(now);
+  const used = await scheduledCallsToday(now);
   const ingests = shouldSkipShortRange(used, now)
     ? [await trackRun({ source: 'budget-skip' }, async () => ({ rows: 0 }))]
-    : await mapLimit(models, MODEL_CONCURRENCY, (m) => ingestForecastModel(m, { forecastHours: 48 }));
-  const blend = await trackRun({ source: 'blend' }, async () => ({ rows: await runBlend() }));
+    : await mapLimit(SHORT_RANGE_RUNS, MODEL_CONCURRENCY, ([m, h]) => ingestForecastModel(m, h));
+  const blend = await trackRun({ source: 'blend' }, async () => ({ rows: (await runBlend()).rows }));
   // { expire: 0 }: route handlers can't use updateTag, and 'max' would serve the old blend once more.
   if (blend.status === 'ok') revalidateTag(FORECAST_TAG, { expire: 0 });
   return [...ingests, blend];
@@ -103,14 +125,7 @@ export async function shortRange(): Promise<RunSummary[]> {
 
 /** Every 6 h: GFS, ECMWF IFS, ICON and GEM to 10 days, plus NBM to 11 days. */
 export async function globalModels(): Promise<RunSummary[]> {
-  const runs: [ForecastModel, Horizon][] = [
-    ['gfs', { forecastDays: 10 }],
-    ['ecmwf', { forecastDays: 10 }],
-    ['icon', { forecastDays: 10 }],
-    ['gem', { forecastDays: 10 }],
-    ['nbm', { forecastDays: 11 }],
-  ];
-  return mapLimit(runs, MODEL_CONCURRENCY, ([m, h]) => ingestForecastModel(m, h));
+  return mapLimit(GLOBAL_RUNS, MODEL_CONCURRENCY, ([m, h]) => ingestForecastModel(m, h));
 }
 
 // ---------------------------------------------------------------------------
@@ -121,8 +136,8 @@ async function ingestEnsembleModel(model: EnsembleModel): Promise<RunSummary> {
   const initTime = await fetchModelInitTime(model);
   return trackRun({ source: 'open-meteo-ensemble', model, initTime }, async ({ runId, addCalls }) => {
     // Mid-mountain point only; the blend applies the ensemble spread ratio to the other bands.
-    const points = await midPoints();
-    const results = await fetchEnsembleMany(points, [model], { forecastDays: ENSEMBLE_DAYS }, addCalls);
+    const points = await scheduledPoints('mid');
+    const results = await fetchEnsembleMany(points, [model], ENSEMBLE_HORIZON, addCalls);
     const rows = results.flatMap((res, i) => res.byModel[model].map((w) => ({ runId, pointId: points[i].id, model, ...w })));
     await insertChunked(rows, INSERT_CHUNK, (chunk) => db.insert(ensemble6h).values(chunk));
     return { rows: rows.length };
@@ -131,7 +146,7 @@ async function ingestEnsembleModel(model: EnsembleModel): Promise<RunSummary> {
 
 /** Every 6 h: ECMWF, GFS and GEM ensemble SWE percentiles at one point per resort. */
 export async function ensemble(): Promise<RunSummary[]> {
-  return mapLimit(['ecmwf_ens', 'gefs', 'geps'] as const, MODEL_CONCURRENCY, ingestEnsembleModel);
+  return mapLimit(BLEND_ENSEMBLES, MODEL_CONCURRENCY, ingestEnsembleModel);
 }
 
 // ---------------------------------------------------------------------------
@@ -139,7 +154,7 @@ export async function ensemble(): Promise<RunSummary[]> {
 // ---------------------------------------------------------------------------
 
 /**
- * Gridpoint snowfall for each resort, stored in forecast_hourly (snowfall_cm_raw only) against the
+ * Gridpoint snowfall for each tracked resort, stored in forecast_hourly (snowfall_cm_raw only) against the
  * resort's mid-mountain point under a run with model "nws".
  */
 async function ingestNwsGridpoints(): Promise<RunSummary> {
@@ -147,7 +162,8 @@ async function ingestNwsGridpoints(): Promise<RunSummary> {
     const targets = await db
       .select({ pointId: forecastPoints.id, office: resorts.nwsOffice, x: resorts.nwsGridX, y: resorts.nwsGridY })
       .from(resorts)
-      .innerJoin(forecastPoints, and(eq(forecastPoints.resortId, resorts.id), eq(forecastPoints.band, 'mid')));
+      .innerJoin(forecastPoints, and(eq(forecastPoints.resortId, resorts.id), eq(forecastPoints.band, 'mid')))
+      .where(isTracked);
 
     const perResort = await mapLimit(targets, 4, async (t) => {
       if (!t.office || t.x === null || t.y === null) return [];

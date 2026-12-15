@@ -2,7 +2,7 @@
  * Failure alerts by email (Resend), checked at the end of every job (lib/jobs/run.ts handleJob):
  *
  * - job:<name>   a run in this job failed, or the job crashed. Cleared by this job's next clean run.
- * - blend-stale  the newest blended_forecast row is over 3 hours old. Checked and cleared by any job.
+ * - blend-stale  the newest tracked blended_forecast row is over 3 hours old. Checked and cleared by any job.
  * - extra checks a route passes in (e.g. the Open-Meteo budget, from the daily job).
  *
  * Each problem emails once when it starts, again every REMIND_H hours while it lasts, and once when it
@@ -14,7 +14,7 @@
 import { eq, inArray, max } from 'drizzle-orm';
 import { Resend } from 'resend';
 import { db } from './db/client';
-import { alertState, blendedForecast } from './db/schema';
+import { alertState, blendedForecast, forecastPoints, isTracked, resorts } from './db/schema';
 import type { RunSummary } from './jobs/run';
 
 export const BLEND_STALE_H = 3;
@@ -184,7 +184,13 @@ export async function checkAlerts(
     );
     const scope = [jobKey(job), BLEND_STALE_KEY, ...extra.filter((e) => e.ok).map((e) => e.key)];
     const [[{ newest }], open] = await Promise.all([
-      db.select({ newest: max(blendedForecast.computedAt) }).from(blendedForecast),
+      // Tracked resorts only: an on-demand refresh writes newer rows but says nothing about the jobs.
+      db
+        .select({ newest: max(blendedForecast.computedAt) })
+        .from(blendedForecast)
+        .innerJoin(forecastPoints, eq(forecastPoints.id, blendedForecast.pointId))
+        .innerJoin(resorts, eq(resorts.id, forecastPoints.resortId))
+        .where(isTracked),
       db.select().from(alertState).where(inArray(alertState.key, scope)),
     ]);
     const problems = [jobProblem(job, runs, crash), blendProblem(newest ?? null, now), ...extra.map((e) => e.problem)].filter(

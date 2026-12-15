@@ -22,7 +22,7 @@
 import { and, eq, gte, inArray, isNotNull, lte } from 'drizzle-orm';
 import { db } from '../db/client';
 import { type LeadBucket } from '../blend/weights';
-import { forecastDailyByModel, forecastPoints, observations, resortStations, snotelStations } from '../db/schema';
+import { forecastDailyByModel, forecastPoints, isTracked, observations, resorts, resortStations, snotelStations } from '../db/schema';
 
 /** A station day counts as snow only if its max temperature stayed at or below this (°C). */
 export const COLD_TMAX_C = 2;
@@ -172,7 +172,11 @@ export async function scoreWindow(from: string, to: string, nearZeroMm = NEAR_ZE
       .select({ resortId: resortStations.resortId, weight: resortStations.weight, elevM: snotelStations.elevM })
       .from(resortStations)
       .innerJoin(snotelStations, eq(snotelStations.triplet, resortStations.triplet)),
-    db.select({ id: forecastPoints.id, resortId: forecastPoints.resortId, elevM: forecastPoints.elevM }).from(forecastPoints),
+    db
+      .select({ id: forecastPoints.id, resortId: forecastPoints.resortId, elevM: forecastPoints.elevM })
+      .from(forecastPoints)
+      .innerJoin(resorts, eq(resorts.id, forecastPoints.resortId))
+      .where(isTracked),
     db
       .select({
         resortId: resortStations.resortId,

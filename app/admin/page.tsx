@@ -16,8 +16,9 @@ import {
   type Health,
 } from "@/lib/admin/health";
 import { utcToZonedLocal } from "@/lib/admin/reports";
-import { OPEN_METEO_DAILY_LIMIT, OPEN_METEO_WARN_AT, openMeteoUsage } from "@/lib/budget";
+import { type DayUsage, OPEN_METEO_DAILY_LIMIT, SHARES, openMeteoUsage } from "@/lib/budget";
 import { formatSnow } from "@/lib/format";
+import { getRecentPromotionPlans } from "@/lib/promotion";
 import type { Units } from "@/lib/units";
 import { getUnits } from "@/lib/units-server";
 
@@ -30,6 +31,7 @@ export const metadata: Metadata = {
 const ADMIN_TZ = "America/Denver";
 const RUNS_SHOWN = 50;
 const REPORTS_SHOWN = 10;
+const PLANS_SHOWN = 3;
 
 const HEALTH = {
   ok: { label: "OK", variant: "secondary", Icon: CheckCircle2 },
@@ -97,13 +99,14 @@ async function AdminBody() {
   // below should wait for a real request.
   await connection();
   const now = new Date();
-  const [units, resorts, reports, statuses, runs, usage] = await Promise.all([
+  const [units, resorts, reports, statuses, runs, usage, plans] = await Promise.all([
     getUnits(),
     getResortOptions(),
     getRecentReports(REPORTS_SHOWN),
     getSourceStatuses(now),
     getRecentRuns(RUNS_SHOWN),
     openMeteoUsage(now),
+    getRecentPromotionPlans(PLANS_SHOWN),
   ]);
 
   return (
@@ -120,7 +123,8 @@ async function AdminBody() {
         </Card>
         <RecentReports reports={reports} units={units} />
       </div>
-      <HealthCard statuses={statuses} now={now} callsToday={usage.total} />
+      <HealthCard statuses={statuses} now={now} usage={usage} />
+      <PromotionsCard plans={plans} />
       <RunsCard runs={runs} now={now} />
     </>
   );
@@ -181,14 +185,15 @@ function HealthBadge({ health }: { health: Health }) {
 function HealthCard({
   statuses,
   now,
-  callsToday,
+  usage,
 }: {
   statuses: Awaited<ReturnType<typeof getSourceStatuses>>;
   now: Date;
-  callsToday: number;
+  usage: DayUsage;
 }) {
   const problems = statuses.filter((s) => s.health !== "ok").length;
-  const overBudget = callsToday > OPEN_METEO_WARN_AT;
+  const overBudget = usage.scheduled > SHARES.scheduled;
+  const n = (x: number) => x.toLocaleString("en-US");
   return (
     <Card>
       <CardHeader>
@@ -197,10 +202,9 @@ function HealthCard({
           {problems === 0 ? "Everything has succeeded on schedule." : `${problems} source${problems === 1 ? "" : "s"} need a look.`}{" "}
           Stale means a success is overdue by more than one run.
           <span className={`mt-1 block tabular-nums ${overBudget ? "font-medium text-destructive" : ""}`}>
-            Open-Meteo today (UTC): {callsToday.toLocaleString("en-US")} of {OPEN_METEO_DAILY_LIMIT.toLocaleString("en-US")} calls
-            {overBudget
-              ? `, over the ${OPEN_METEO_WARN_AT.toLocaleString("en-US")} warning level; short-range is skipping odd hours.`
-              : ` (warning above ${OPEN_METEO_WARN_AT.toLocaleString("en-US")}).`}
+            Open-Meteo today (UTC): {n(usage.total)} of {n(OPEN_METEO_DAILY_LIMIT)} calls; scheduled {n(usage.scheduled)} of{" "}
+            {n(SHARES.scheduled)}
+            {overBudget ? " (over, so short-range is skipping odd hours)" : ""}, on-demand {n(usage.onDemand)} of {n(SHARES.on_demand)}.
           </span>
         </CardDescription>
       </CardHeader>
@@ -247,6 +251,51 @@ function HealthCard({
             ))}
           </TableBody>
         </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
+function PromotionsCard({ plans }: { plans: Awaited<ReturnType<typeof getRecentPromotionPlans>> }) {
+  const n = (x: number) => Math.round(x).toLocaleString("en-US");
+  const list = (rows: { name: string; detail: string }[]) =>
+    rows.length === 0 ? <span className="text-muted-foreground">none</span> : rows.map((r) => `${r.name} (${r.detail})`).join(", ");
+  const views = (r: { name: string; views: number }) => ({ name: r.name, detail: `${r.views} view${r.views === 1 ? "" : "s"}` });
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Tier promotions</CardTitle>
+        <CardDescription>
+          The last {PLANS_SHOWN} nightly plans, newest first. Ranked by page views over 14 days; applied only when
+          TIER_PROMOTION_MODE is apply.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {plans.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No plans yet.</p>
+        ) : (
+          <ul className="flex flex-col gap-4 text-sm">
+            {plans.map(({ id, createdAt, applied, plan }) => (
+              <li key={id} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium tabular-nums">{createdAt ? when.format(createdAt) : plan.day}</span>
+                  <Badge variant={applied ? "secondary" : "outline"}>{applied ? "Applied" : "Dry run"}</Badge>
+                </div>
+                <p className="tabular-nums text-muted-foreground">
+                  Projected {n(plan.projectedBefore)} → {n(plan.projectedAfter)} scheduled calls/day of {n(plan.target)} (
+                  {plan.trackedBefore} → {plan.trackedAfter} tracked); measured yesterday{" "}
+                  {plan.measuredYesterday === null ? "unknown" : n(plan.measuredYesterday)}
+                </p>
+                <p>Promotions: {list(plan.promotions.map(views))}</p>
+                <p>
+                  Demotions:{" "}
+                  {list(plan.demotions.map((r) => ({ name: r.name, detail: r.lastViewed ? `last viewed ${r.lastViewed}` : "never viewed" })))}
+                </p>
+                <p>Left out: {list(plan.leftOut.map(views))}</p>
+              </li>
+            ))}
+          </ul>
+        )}
       </CardContent>
     </Card>
   );

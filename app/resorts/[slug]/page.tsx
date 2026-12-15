@@ -21,6 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ForecastPlaceholder, ForecastRefresh, RefreshNote } from "@/components/forecast-refresh";
 import { HourlySnowChart, type HourlyPoint } from "@/components/hourly-snow-chart";
 import {
   afdExcerpt,
@@ -152,19 +153,29 @@ async function ResortBody({ slug }: { slug: string }) {
     minute: "2-digit",
     timeZoneName: "short",
   });
+  // An on-demand resort whose first forecast hasn't been fetched (or couldn't be, yet).
+  const awaitingFirst = resort.tier === "on_demand" && !forecast.computedAt;
 
   return (
-    <>
+    <ForecastRefresh slug={slug}>
       <p className="-mt-4 text-muted-foreground tabular-nums sm:-mt-6">
         {formatElevationRange(resort.baseElevM, resort.summitElevM, units)}
-        {forecast.computedAt && <> · Updated {updated.format(forecast.computedAt)}</>}
+        {forecast.computedAt && (
+          <>
+            {" "}
+            · Updated {updated.format(forecast.computedAt)}
+            <RefreshNote />
+          </>
+        )}
       </p>
       {/* Reads the clock, so it waits for the request instead of rendering into a prefetch. */}
       <Suspense fallback={null}>
         <AvalancheDanger rating={conditions?.avalanche ?? null} timeZone={tz} />
       </Suspense>
 
-      {forecast.bands.length === 0 ? (
+      {awaitingFirst ? (
+        <ForecastPlaceholder />
+      ) : forecast.bands.length === 0 ? (
         <p className="text-muted-foreground">No forecast points for this resort yet.</p>
       ) : (
         <Tabs defaultValue={HEADLINE_BAND}>
@@ -190,7 +201,7 @@ async function ResortBody({ slug }: { slug: string }) {
         <DiscussionCard discussion={discussion} timeZone={tz} />
         <ObservedCard conditions={conditions} units={units} />
       </div>
-    </>
+    </ForecastRefresh>
   );
 }
 
