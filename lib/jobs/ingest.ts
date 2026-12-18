@@ -11,6 +11,7 @@ import {
   isTracked,
   nwsDiscussions,
   observations,
+  observationsHourly,
   resorts,
   resortStations,
 } from '../db/schema';
@@ -24,7 +25,7 @@ import {
   fetchForecastMany,
   fetchModelInitTime,
 } from '../sources/openMeteo';
-import { fetchDailyObservations } from '../sources/snotel';
+import { fetchDailyObservations, fetchHourlyObservations } from '../sources/snotel';
 import { revalidateTag } from 'next/cache';
 import { CONDITIONS_TAG, FORECAST_TAG, NWS_TAG } from '../queries';
 import { writeSkill } from '../verify/skill';
@@ -315,4 +316,43 @@ async function ingestAvalanche(): Promise<RunSummary> {
     if (first) await db.batch([first, ...rest]);
     return { rows: ratings.size };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Observations (hourly)
+// ---------------------------------------------------------------------------
+
+/**
+ * Hourly: the last `hours` of SNOTEL readings for every station linked to a tracked resort, upserted so
+ * a rerun overwrites rather than duplicates, and late QC corrections land.
+ */
+export async function hourlyObservations(hours = 48): Promise<RunSummary[]> {
+  const run = await trackRun({ source: 'snotel-hourly' }, async ({ addCalls }) => {
+    const triplets = (
+      await db
+        .selectDistinct({ triplet: resortStations.triplet })
+        .from(resortStations)
+        .innerJoin(resorts, eq(resorts.id, resortStations.resortId))
+        .where(isTracked)
+    ).map((r) => r.triplet);
+    if (triplets.length === 0) return { rows: 0 };
+
+    const now = new Date();
+    const rows = await fetchHourlyObservations(triplets, new Date(now.getTime() - hours * 3_600_000), now, addCalls);
+    await insertChunked(rows, INSERT_CHUNK, (chunk) =>
+      db
+        .insert(observationsHourly)
+        .values(chunk)
+        .onConflictDoUpdate({
+          target: [observationsHourly.triplet, observationsHourly.observedAt],
+          set: {
+            sweMm: sql`excluded.swe_mm`,
+            depthCm: sql`excluded.depth_cm`,
+            tempC: sql`excluded.temp_c`,
+          },
+        }),
+    );
+    return { rows: rows.length };
+  });
+  return [run];
 }

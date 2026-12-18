@@ -25,6 +25,7 @@ export const EXPECTED_SOURCES = [
   { job: 'observations', source: 'rollup-daily', model: null, everyH: 24 },
   { job: 'observations', source: 'verify', model: null, everyH: 24 },
   { job: 'observations', source: 'prune-hourly', model: null, everyH: 24 },
+  { job: 'observations-hourly', source: 'snotel-hourly', model: null, everyH: 1 },
   { job: 'promotions', source: 'promotions', model: null, everyH: 24 },
 ] as const;
 

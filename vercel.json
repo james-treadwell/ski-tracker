@@ -28,6 +28,11 @@
       "path": "/api/jobs/observations",
       "requestMethod": "GET"
     },
+    "observations-hourly": {
+      "schedule": "45 * * * *",
+      "path": "/api/jobs/observations-hourly",
+      "requestMethod": "GET"
+    },
     "promotions": {
       "schedule": "30 2 * * *",
       "timezone": "America/Denver",
