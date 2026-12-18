@@ -17,6 +17,7 @@
     "@base-ui/react": "^1.9.0",
     "@neondatabase/serverless": "^1.2.2",
     "@turf/boolean-point-in-polygon": "^7.5.1",
+    "better-auth": "1.7.30",
     "class-variance-authority": "^0.7.1",
     "cmdk": "^1.1.1",
     "cn": "^0.5.2",

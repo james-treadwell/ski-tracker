@@ -34,6 +34,7 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | US units by default with a metric toggle (cookie); phone layout checked at 390 px | ✅ |
 | `/admin`: manual resort reports and ingest health, behind Basic auth | ✅ Needs `ADMIN_PASSWORD` in Vercel |
 | Failure alerts by email (Resend): failed or crashed job, blend over 3 h old | ✅ Needs `RESEND_API_KEY` and `ALERT_EMAIL_TO` in Vercel |
+| Sign-in with Google or an emailed link (Better Auth), account menu in the header | 🚧 Needs migration 0011 and the auth variables below; nothing uses the account yet |
 
 Known gaps:
 - **Sunlight** has no SNOTEL station within 30 km, so it can't be verified yet.
@@ -147,6 +148,10 @@ Copy the project's environment into `.env.local` (`npx vercel env pull .env.loca
 | `RESEND_API_KEY` | alerts | Resend API key (free tier). Unset = alerts only go to the function logs |
 | `ALERT_EMAIL_TO` | alerts | Where alerts go. With the default sender this must be the email on your Resend account |
 | `ALERT_EMAIL_FROM` | alerts | Optional. Defaults to `Snowcast alerts <onboarding@resend.dev>`; set it once you've verified a domain in Resend |
+| `BETTER_AUTH_SECRET` | sign-in | Random string of at least 32 characters (`openssl rand -base64 32`). Required in production; without it `/api/auth` fails. Changing it signs everyone out |
+| `BETTER_AUTH_URL` | sign-in | The site's origin, e.g. `https://ski-tracker-alpha.vercel.app`. Set it for Production only: unset, it comes from the request, which is what preview deployments need |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | sign-in | Optional. Google OAuth web client; the Google button appears only when both are set. Authorized redirect URI: `https://ski-tracker-alpha.vercel.app/api/auth/callback/google` (add `http://localhost:3000/api/auth/callback/google` for local use) |
+| `AUTH_EMAIL_FROM` | sign-in | Optional sender for sign-in emails. Falls back to `ALERT_EMAIL_FROM`, then `Snowcast <onboarding@resend.dev>`. Sign-in emails need `RESEND_API_KEY`: without it they're printed to the server console locally and fail in production. The default sender only delivers to your own Resend address, so verify a domain before real users sign in |
 | `NWS_USER_AGENT` | NWS, AWDB | Recommended: identify yourself with contact details, e.g. `snowcast (you@example.com)`. Falls back to a generic value |
 
 > ⚠️ **One database for every environment.** Local development, preview deployments and production all use the
@@ -212,6 +217,11 @@ app/admin/                    Report entry (Server Action) and ingest health; no
 proxy.ts                      Basic auth for /admin (lib/admin/auth.ts; the page and action check again)
 lib/admin/                    Auth, report form parsing, ingest health queries
 lib/alerts.ts                 Failure and stale-blend emails (Resend), with reminders and resolutions
+lib/auth.ts                   Better Auth: Google, magic links, sessions in user/session/account/verification
+lib/auth-email.ts             The magic-link email (Resend, console fallback locally)
+lib/session.ts                getSignedInUser(): no session cookie means no Better Auth and no query
+app/api/auth/[...all]/        Better Auth's routes (sign-in, callbacks, sign-out)
+app/sign-in/                  Sign-in page; components/account-menu.tsx is the header control
 components/attribution.tsx    Open-Meteo credit, shared by the footer and methodology
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
@@ -256,6 +266,13 @@ Alerting never fails a job, and the job's JSON response lists what it sent (`ale
 password). It shows each source's last success against its schedule (stale = overdue by more than one run), the
 last 50 ingest runs with full errors, and a form for resort snow reports. Amounts are typed in the units chosen
 in the header and stored in cm; the time is resort time.
+
+**Sign-in:** Better Auth (`lib/auth.ts`) with Google and emailed magic links. A link works once, expires after
+15 minutes, and is stored hashed. Sessions last 7 days; a signed cookie caches each one for 5 minutes, so most
+signed-in page views skip the database. A Google sign-in joins an existing account with the same email only
+when Google says the address is verified. Signed-out visitors cost nothing extra: without a session cookie the
+header renders the same "Sign in" link that's in the prerendered page and loads neither Better Auth nor the
+database. `/admin` keeps its own Basic auth and ignores sign-in.
 
 **Is ingest healthy?** Check `ingest_runs`:
 

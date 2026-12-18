@@ -78,6 +78,13 @@
       "when": 1797187254057,
       "tag": "0010_promotion_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797375490113,
+      "tag": "0011_auth",
+      "breakpoints": true
     }
   ]
 }

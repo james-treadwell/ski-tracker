@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { Suspense } from "react";
+import { AccountMenu, SignInLink } from "@/components/account-menu";
 import { ResortSearch } from "@/components/resort-search";
 import { UnitToggle } from "@/components/unit-toggle";
+import { getSignedInUser } from "@/lib/session";
 import { getUnits } from "@/lib/units-server";
 import { OpenMeteoAttribution, OpenSkiMapAttribution } from "@/components/attribution";
 import "./globals.css";
@@ -42,6 +44,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <Suspense fallback={<UnitToggle units={null} />}>
                 <CurrentUnitToggle />
               </Suspense>
+              <Suspense fallback={<SignInLink />}>
+                <CurrentAccount />
+              </Suspense>
             </div>
           </div>
         </header>
@@ -69,4 +74,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
 async function CurrentUnitToggle() {
   return <UnitToggle units={await getUnits()} />;
+}
+
+/** Signed out (no session cookie) renders exactly the fallback, so there's nothing to swap in. */
+async function CurrentAccount() {
+  const user = await getSignedInUser();
+  return user ? <AccountMenu email={user.email} /> : <SignInLink />;
 }
