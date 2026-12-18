@@ -34,7 +34,7 @@ every hour. The home page ranks resorts by expected 72 h snow, and each resort h
 | US units by default with a metric toggle (cookie); phone layout checked at 390 px | ✅ |
 | `/admin`: manual resort reports and ingest health, behind Basic auth | ✅ Needs `ADMIN_PASSWORD` in Vercel |
 | Failure alerts by email (Resend): failed or crashed job, blend over 3 h old | ✅ Needs `RESEND_API_KEY` and `ALERT_EMAIL_TO` in Vercel |
-| Sign-in with Google or an emailed link (Better Auth), account menu in the header | 🚧 Needs migration 0011 and the auth variables below; nothing uses the account yet |
+| Sign-in with Google or an emailed link (Better Auth) | 🚧 Backend only: migration 0011 is applied, but there's no sign-in page or header control, and the sign-in endpoints return 404 (`disabledPaths` in `lib/auth.ts`) |
 
 Known gaps:
 - **Sunlight** has no SNOTEL station within 30 km, so it can't be verified yet.
@@ -221,7 +221,6 @@ lib/auth.ts                   Better Auth: Google, magic links, sessions in user
 lib/auth-email.ts             The magic-link email (Resend, console fallback locally)
 lib/session.ts                getSignedInUser(): no session cookie means no Better Auth and no query
 app/api/auth/[...all]/        Better Auth's routes (sign-in, callbacks, sign-out)
-app/sign-in/                  Sign-in page; components/account-menu.tsx is the header control
 components/attribution.tsx    Open-Meteo credit, shared by the footer and methodology
 scripts/seed-resorts.ts       One-off/idempotent seed
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
@@ -270,9 +269,11 @@ in the header and stored in cm; the time is resort time.
 **Sign-in:** Better Auth (`lib/auth.ts`) with Google and emailed magic links. A link works once, expires after
 15 minutes, and is stored hashed. Sessions last 7 days; a signed cookie caches each one for 5 minutes, so most
 signed-in page views skip the database. A Google sign-in joins an existing account with the same email only
-when Google says the address is verified. Signed-out visitors cost nothing extra: without a session cookie the
-header renders the same "Sign in" link that's in the prerendered page and loads neither Better Auth nor the
-database. `/admin` keeps its own Basic auth and ignores sign-in.
+when Google says the address is verified. `/admin` keeps its own Basic auth and ignores sign-in.
+
+Sign-in is closed for now. The sign-in page, its form and the header account menu were removed, and
+`disabledPaths` in `lib/auth.ts` makes the Google and magic-link sign-in endpoints return 404. To open
+sign-in, revert the commit that closed it.
 
 **Is ingest healthy?** Check `ingest_runs`:
 

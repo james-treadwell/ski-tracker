@@ -28,5 +28,7 @@ export const auth = betterAuth({
     cookieCache: { enabled: true, maxAge: 5 * 60 },
   },
   onAPIError: { errorURL: SIGN_IN_PATH },
+  // Sign-in isn't open yet: these answer 404 until the sign-in page and header control come back.
+  disabledPaths: ['/sign-in/social', '/sign-in/magic-link', '/magic-link/verify'],
   plugins: [magicLink({ storeToken: 'hashed', expiresIn: MAGIC_LINK_MINUTES * 60, sendMagicLink }), nextCookies()],
 });
