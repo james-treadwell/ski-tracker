@@ -311,6 +311,21 @@ export const observations = pgTable(
   (t) => [primaryKey({ columns: [t.triplet, t.date] })],
 );
 
+/** Hourly SNOTEL values, upserted for the last 48 h each hour. */
+export const observationsHourly = pgTable(
+  'observations_hourly',
+  {
+    triplet: text('triplet')
+      .notNull()
+      .references(() => snotelStations.triplet, { onDelete: 'cascade' }),
+    observedAt: tstz('observed_at').notNull(),
+    sweMm: real('swe_mm'),
+    depthCm: real('depth_cm'),
+    tempC: real('temp_c'),
+  },
+  (t) => [primaryKey({ columns: [t.triplet, t.observedAt] })],
+);
+
 /** Manual or partner feed. */
 export const resortReports = pgTable(
   'resort_reports',
