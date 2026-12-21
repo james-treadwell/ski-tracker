@@ -11,7 +11,8 @@
     "seed": "tsx --env-file=.env.local scripts/seed-resorts.ts",
     "import:ski-areas": "tsx --env-file=.env.local scripts/import-ski-areas.ts",
     "enrich:resorts": "tsx --env-file=.env.local scripts/enrich-resorts.ts",
-    "promotions:plan": "tsx --env-file=.env.local scripts/plan-promotions.ts"
+    "promotions:plan": "tsx --env-file=.env.local scripts/plan-promotions.ts",
+    "archive:check": "tsx --env-file=.env.local scripts/check-blend-archive.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

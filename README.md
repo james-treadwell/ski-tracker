@@ -84,7 +84,10 @@ SNOTEL ─────┘                                     observations, nws_
    no history the starting weights apply exactly. P10/P90 come from the ensemble's spread. Each period gets a
    confidence label (`lib/blend/aggregate.ts`): (P90 − P10) / P50 and the spread of the models' own totals
    (coefficient of variation), high when both are tight and low when either is wide. The job then calls
-   `revalidateTag('forecast', { expire: 0 })` so pages read the new numbers.
+   `revalidateTag('forecast', { expire: 0 })` so pages read the new numbers. The same write upserts each point's
+   next 6 hours of snow, SWE and 2 m temperature into `blend_archive`, one row per hour, kept long term. A
+   row is replaced only by an equal or shorter lead, so each hour keeps the newest run's value (1 h ahead when
+   no run is missed): the best estimate of what fell where no SNOTEL station measures it.
 
 ## Scheduled jobs
 
@@ -185,6 +188,7 @@ The response lists each run with its status, rows written, calls used and durati
 | `npm run lint` | ESLint |
 | `npm run seed` | `scripts/seed-resorts.ts` with `.env.local` loaded |
 | `npm run enrich:resorts` | NWS grid and SNOTEL stations (within 50 km) for imported resorts; `-- --dry-run` writes nothing |
+| `npm run archive:check` | Read-only: gaps in `blend_archive` over the last 48 h, the raw prune's backlog, the table's size; `-- --hours 24 --resorts a,b` |
 | `npx drizzle-kit generate` | Create a migration after editing `lib/db/schema.ts` |
 | `npx drizzle-kit migrate` | Apply pending migrations |
 
@@ -200,7 +204,7 @@ lib/sources/                  API clients: openMeteo.ts, nws.ts, snotel.ts, aval
 lib/jobs/run.ts               Auth, ingest_runs tracking, job response
 lib/jobs/ingest.ts            Job bodies
 lib/jobs/rollup.ts            Daily rollup and 48 h prune (SQL)
-lib/jobs/blend.ts             Blend loader and blended_forecast writer
+lib/jobs/blend.ts             Blend loader, blended_forecast and blend_archive writer
 lib/verify/score.ts           Forecast errors against cold-day SNOTEL precip (pure parts unit-tested)
 lib/verify/skill.ts           model_skill and resorts.bias_ratio from 30 days of errors
 lib/blend/                    Blend math (pure, unit-tested)
@@ -224,6 +228,7 @@ app/api/auth/[...all]/        Better Auth's routes (sign-in, callbacks, sign-out
 app/sign-in/                  Sign-in page; components/account-menu.tsx is the header control
 components/attribution.tsx    Open-Meteo credit, shared by the footer and methodology
 scripts/seed-resorts.ts       One-off/idempotent seed
+scripts/check-blend-archive.ts  Archive gaps, prune backlog and size (npm run archive:check)
 data/resorts.json             Resort list (name, coordinates, base/mid/summit elevations)
 drizzle/                      Migrations
 vercel.json                   Framework pin and schedules
