@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { ForecastModel } from '../sources/openMeteo';
-import { type EnsembleWindow, type ModelSeries, blendPoint, confidenceFromRange, poolEnsemble } from './forecast';
+import {
+  ARCHIVE_LEAD_H,
+  type EnsembleWindow,
+  type ModelSeries,
+  archiveRows,
+  blendPoint,
+  confidenceFromRange,
+  poolEnsemble,
+} from './forecast';
+import { STARTING_WEIGHTS } from './weights';
 
 const H = 3600;
 const START = Date.UTC(2026, 11, 7, 12) / 1000; // 12Z, aligned to an ensemble window
@@ -152,6 +161,23 @@ describe('blendPoint', () => {
     expect(gfsOnly.sweP50Mm).toBeCloseTo(36);
   });
 
+  it('gives hourly rows the weighted mean 2 m temperature of the models that have one', () => {
+    const noTemp = series('gem', 24, { fzl: 2000 });
+    noTemp.tempC = noTemp.tempC.map(() => null);
+    const rows = blendPoint({
+      elevM: 3000,
+      startS: START,
+      series: [series('ecmwf', 24, { temp: -10 }), series('gfs', 24, { temp: -4 }), noTemp],
+      ensemble: [],
+    });
+    const w = { ecmwf: STARTING_WEIGHTS.ecmwf.d1, gfs: STARTING_WEIGHTS.gfs.d1 };
+    const expected = (w.ecmwf * -10 + w.gfs * -4) / (w.ecmwf + w.gfs);
+    const hourly = rowsOf(rows, 'hourly');
+    expect(hourly).toHaveLength(24);
+    for (const r of hourly) expect(r.tempC).toBeCloseTo(expected, 2);
+    expect(rowsOf(rows, '24h')[0].tempC).toBeNull();
+  });
+
   it('writes nothing when no model has data', () => {
     expect(blendPoint({ elevM: 3000, startS: START, series: [], ensemble: [] })).toEqual([]);
   });
@@ -174,5 +200,37 @@ describe('confidenceFromRange', () => {
     expect(confidenceFromRange(0, 0, true)).toBe(1);
     expect(confidenceFromRange(0, 5, true)).toBe(0);
     expect(confidenceFromRange(5, 5, false)).toBeNull();
+  });
+});
+
+describe('archiveRows', () => {
+  const withPoint = (rows: ReturnType<typeof blendPoint>) => rows.map((r) => ({ pointId: 7, ...r }));
+
+  it('keeps the hourly rows 1 to 6 h ahead, stamped at the end of the hour, with P50 values', () => {
+    const rows = withPoint(blendPoint({ elevM: 3000, startS: START, series: [series('nbm', 240, { temp: -6 })], ensemble: [] }));
+    const archived = archiveRows(rows, START);
+    expect(archived.map((a) => a.leadH)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(ARCHIVE_LEAD_H).toBe(6);
+    const hourly = rowsOf(rows, 'hourly');
+    archived.forEach((a, i) => {
+      expect(a).toEqual({
+        pointId: 7,
+        validTime: new Date((START + (i + 1) * H) * 1000),
+        snowCm: hourly[i].snowP50Cm,
+        sweMm: hourly[i].sweP50Mm,
+        tempC: -6,
+        leadH: i + 1,
+      });
+    });
+  });
+
+  it('returns fewer rows when coverage is shorter', () => {
+    const rows = withPoint(blendPoint({ elevM: 3000, startS: START, series: [series('hrrr', 3)], ensemble: [] }));
+    expect(archiveRows(rows, START).map((a) => a.leadH)).toEqual([1, 2, 3]);
+  });
+
+  it('ignores period rows', () => {
+    const [first] = withPoint(blendPoint({ elevM: 3000, startS: START, series: [series('hrrr', 3)], ensemble: [] }));
+    expect(archiveRows([{ ...first, period: '24h' }], START)).toEqual([]);
   });
 });

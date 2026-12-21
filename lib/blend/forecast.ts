@@ -72,6 +72,8 @@ export interface BlendedRow {
   snowP90Cm: number;
   sweP50Mm: number;
   snowLevelM: number | null;
+  /** Hourly rows only: the weighted mean of the models' 2 m temperature (°C). */
+  tempC: number | null;
   /** Legacy 0–1 measure from the range alone; confidenceLevel replaces it. */
   confidence: number | null;
   /** Periods only: hourly rows are too short for model agreement to mean much. */
@@ -85,6 +87,8 @@ interface BlendedHour {
   /** SWE × SLR, mm of snow (before the bias ratio). */
   snowMm: number;
   snowLevelM: number | null;
+  /** Weighted mean 2 m temperature over the models that have one. */
+  tempC: number | null;
 }
 
 /** Blend every model at one hour; null when no weighted model has a value. */
@@ -96,6 +100,8 @@ function blendHour(input: PointBlendInput, stamp: number, index: Map<ForecastMod
   let slSum = 0;
   let tW = 0;
   let tSum = 0;
+  let t2W = 0;
+  let t2Sum = 0;
 
   for (const s of input.series) {
     const i = index.get(s.model)?.get(stamp);
@@ -114,13 +120,17 @@ function blendHour(input: PointBlendInput, stamp: number, index: Map<ForecastMod
       tW += w;
       tSum += w * tMax;
     }
+    if (s.tempC[i] !== null) {
+      t2W += w;
+      t2Sum += w * s.tempC[i]!;
+    }
   }
 
   const sweMm = blendSwe(members, weights);
   if (sweMm === null) return null;
   const slr = tW > 0 ? kucheraSlr(tSum / tW) : 0;
   const byModel = new Map(members.map((m) => [m.model, m.qpfMm * m.snowFraction]));
-  return { sweMm, byModel, snowMm: sweMm * slr, snowLevelM: wSum > 0 ? slSum / wSum : null };
+  return { sweMm, byModel, snowMm: sweMm * slr, snowLevelM: wSum > 0 ? slSum / wSum : null, tempC: t2W > 0 ? t2Sum / t2W : null };
 }
 
 /** Member-weighted mean of each ensemble's percentiles, per 6 h window. */
@@ -177,6 +187,7 @@ function toRow(
   sweMm: number,
   snowMm: number,
   snowLevel: number | null,
+  tempC: number | null,
   bias: number,
   ens: EnsembleSwe | undefined,
   /** Each model's SWE total over the period; leave out for hourly rows. */
@@ -194,6 +205,7 @@ function toRow(
     snowP90Cm: r2(p.p90Cm),
     sweP50Mm: r2(sweMm),
     snowLevelM: snowLevel === null ? null : Math.round(snowLevel),
+    tempC: tempC === null ? null : r2(tempC),
     confidence: (() => {
       const c = confidenceFromRange(p.p10Cm, p.p90Cm, ens !== undefined);
       return c === null ? null : r2(c);
@@ -244,7 +256,7 @@ export function blendPoint(input: PointBlendInput): BlendedRow[] {
     const fromS = input.startS + i * HOUR_S;
     const window = pooled.get(Math.floor(fromS / ENSEMBLE_WINDOW_S) * ENSEMBLE_WINDOW_S);
     const h = hours[i];
-    rows.push(toRow('hourly', fromS, fromS + HOUR_S, h.sweMm, h.snowMm, h.snowLevelM, bias, window));
+    rows.push(toRow('hourly', fromS, fromS + HOUR_S, h.sweMm, h.snowMm, h.snowLevelM, h.tempC, bias, window));
   }
 
   const sweTotals = (n: number) => aggregate(hours.map((h) => h.sweMm), n)[0];
@@ -260,6 +272,7 @@ export function blendPoint(input: PointBlendInput): BlendedRow[] {
         sweTotals(n),
         snowTotals(n),
         periodSnowLevel(hours.slice(0, n)),
+        null,
         bias,
         ensembleForPeriod(pooled, input.startS, toS),
         modelTotals(hours.slice(0, n)),
@@ -267,4 +280,25 @@ export function blendPoint(input: PointBlendInput): BlendedRow[] {
     );
   }
   return rows;
+}
+
+/** blend_archive keeps each hour's blend from 1 to 6 h ahead; the newest run's (shortest lead) wins. */
+export const ARCHIVE_LEAD_H = 6;
+
+export interface ArchiveRow {
+  pointId: number;
+  validTime: Date;
+  snowCm: number;
+  sweMm: number;
+  tempC: number | null;
+  leadH: number;
+}
+
+/** The hourly rows ending within ARCHIVE_LEAD_H h of startS, as blend_archive rows. */
+export function archiveRows(rows: readonly (BlendedRow & { pointId: number })[], startS: number): ArchiveRow[] {
+  return rows.flatMap((r) => {
+    const leadH = (r.validEnd.getTime() / 1000 - startS) / HOUR_S;
+    if (r.period !== 'hourly' || leadH > ARCHIVE_LEAD_H) return [];
+    return [{ pointId: r.pointId, validTime: r.validEnd, snowCm: r.snowP50Cm, sweMm: r.sweP50Mm, tempC: r.tempC, leadH }];
+  });
 }
