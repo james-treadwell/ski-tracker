@@ -5,8 +5,8 @@
  */
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { blendedForecast, forecastPoints, isTracked, modelSkill, resorts } from '../db/schema';
-import { type BlendedRow, type EnsembleWindow, HORIZON_H, type ModelSeries, blendPoint } from '../blend/forecast';
+import { blendArchive, blendedForecast, forecastPoints, isTracked, modelSkill, resorts } from '../db/schema';
+import { type BlendedRow, type EnsembleWindow, HORIZON_H, type ModelSeries, archiveRows, blendPoint } from '../blend/forecast';
 import { type SkillRow, skillWeightsFor } from '../blend/weights';
 import type { ForecastModel } from '../sources/openMeteo';
 
@@ -16,6 +16,12 @@ const UPSERT_CHUNK = 2000;
 const RUN_LOOKBACK_H = 48;
 /** NBM's hourly short-range run stops at 48 h; a run reaching past this is a long-range one. */
 const SHORT_RANGE_H = 72;
+
+function chunks<T>(values: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < values.length; i += UPSERT_CHUNK) out.push(values.slice(i, i + UPSERT_CHUNK));
+  return out;
+}
 
 /** `AND <column> IN (...)` when ids are given; nothing (all rows) when they aren't. */
 const inIds = (column: string, ids?: readonly number[]) =>
@@ -203,20 +209,24 @@ export async function computeBlend(
 /**
  * Blend a scope and replace its blended_forecast rows in one transaction: upsert every row with the
  * same computed_at, then delete the scope's rows from earlier blends (past hours, periods no longer
- * covered). Other resorts' rows are left alone. Returns rows written and their computed_at.
+ * covered). Other resorts' rows are left alone. The same transaction upserts the next 6 hours into
+ * blend_archive, where a shorter lead replaces a longer one and nothing is deleted. Returns rows
+ * written to blended_forecast and their computed_at.
  */
 export async function runBlend(scope: BlendScope = TRACKED): Promise<{ rows: number; computedAt: Date }> {
-  const { pointIds, rows } = await computeBlend(scope);
+  const startS = currentHourS();
+  const { pointIds, rows } = await computeBlend(scope, startS);
   if (rows.length === 0) throw new Error('blend produced no rows; is there recent forecast_hourly data?');
 
   const computedAt = new Date();
+  // Drizzle writes only the table's columns, so tempC (blend_archive only) is dropped here.
   const values = rows.map((r) => ({ ...r, computedAt }));
   const upserts = [];
-  for (let i = 0; i < values.length; i += UPSERT_CHUNK) {
+  for (const chunk of chunks(values)) {
     upserts.push(
       db
         .insert(blendedForecast)
-        .values(values.slice(i, i + UPSERT_CHUNK))
+        .values(chunk)
         .onConflictDoUpdate({
           target: [blendedForecast.pointId, blendedForecast.period, blendedForecast.validStart],
           set: {
@@ -230,6 +240,24 @@ export async function runBlend(scope: BlendScope = TRACKED): Promise<{ rows: num
             confidenceLevel: sql`excluded.confidence_level`,
             computedAt: sql`excluded.computed_at`,
           },
+        }),
+    );
+  }
+  for (const chunk of chunks(archiveRows(rows, startS))) {
+    upserts.push(
+      db
+        .insert(blendArchive)
+        .values(chunk)
+        .onConflictDoUpdate({
+          target: [blendArchive.pointId, blendArchive.validTime],
+          set: {
+            snowCm: sql`excluded.snow_cm`,
+            sweMm: sql`excluded.swe_mm`,
+            tempC: sql`excluded.temp_c`,
+            leadH: sql`excluded.lead_h`,
+          },
+          // An older blend finishing late can't replace a shorter lead.
+          setWhere: sql`excluded.lead_h <= ${blendArchive}.lead_h`,
         }),
     );
   }
