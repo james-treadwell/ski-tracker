@@ -13,6 +13,7 @@ import {
   primaryKey,
   real,
   serial,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -288,6 +289,24 @@ export const blendedForecast = pgTable(
     computedAt: tstz('computed_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.pointId, t.period, t.validStart] })],
+);
+
+/** Each point's blend 1–6 h ahead, one row per hour: the best estimate of what fell where no station measures it. */
+export const blendArchive = pgTable(
+  'blend_archive',
+  {
+    pointId: integer('point_id')
+      .notNull()
+      .references(() => forecastPoints.id, { onDelete: 'cascade' }),
+    /** End of the hour, like forecast_hourly.valid_time and observations_hourly.observed_at. */
+    validTime: tstz('valid_time').notNull(),
+    snowCm: real('snow_cm').notNull(), // blended P50 snow, as blended_forecast.snow_p50_cm
+    sweMm: real('swe_mm').notNull(), // blended snow-phase SWE, as swe_p50_mm
+    tempC: real('temp_c'), // blended 2 m temperature; null when no weighted model has one
+    /** Hours from the blend's start (top of the hour it ran in) to valid_time, 1–6. */
+    leadH: smallint('lead_h').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pointId, t.validTime] })],
 );
 
 // ---------------------------------------------------------------------------
