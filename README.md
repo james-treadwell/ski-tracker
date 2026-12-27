@@ -189,6 +189,7 @@ The response lists each run with its status, rows written, calls used and durati
 | `npm run seed` | `scripts/seed-resorts.ts` with `.env.local` loaded |
 | `npm run enrich:resorts` | NWS grid and SNOTEL stations (within 50 km) for imported resorts; `-- --dry-run` writes nothing |
 | `npm run archive:check` | Read-only: gaps in `blend_archive` over the last 48 h, the raw prune's backlog, the table's size; `-- --hours 24 --resorts a,b` |
+| `npm run observed:snow` | Read-only: every resort's observed new snow over 24 h, 72 h and 7 d with its source (report, SNOTEL, forecast archive), and counts by source and state |
 | `npx drizzle-kit generate` | Create a migration after editing `lib/db/schema.ts` |
 | `npx drizzle-kit migrate` | Apply pending migrations |
 
@@ -208,6 +209,7 @@ lib/jobs/blend.ts             Blend loader, blended_forecast and blend_archive w
 lib/verify/score.ts           Forecast errors against cold-day SNOTEL precip (pure parts unit-tested)
 lib/verify/skill.ts           model_skill and resorts.bias_ratio from 30 days of errors
 lib/blend/                    Blend math (pure, unit-tested)
+lib/observed/                 Observed new snow: estimate.ts picks report, SNOTEL hourly depth or blend_archive (pure); load.ts reads its inputs
 lib/queries.ts                Cached read queries for pages and the read API
 lib/units.ts                  Unit conversions and the units cookie (data stays metric)
 lib/units-server.ts           getUnits(): reads the cookie (call inside <Suspense>)
