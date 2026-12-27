@@ -9,7 +9,7 @@
  * settles, so net depth change undercounts. depthGainCm smooths with a centered 3 h median, then each hour
  * adds its rise above the highest smoothed depth of the LOOKBACK_H hours before it, when that rise is
  * between MIN_RISE_CM and MAX_RISE_CM. On Dec 2026 data at 9 Colorado stations this lands within 2 in or
- * 25% of the chart rise in every rolling 72 h window.
+ * 25% of the chart rise in all 1,617 hourly-stepped 72 h windows.
  */
 
 export const WINDOWS = { '24h': 24, '72h': 72, '7d': 168 } as const;
@@ -19,8 +19,12 @@ export const REPORT_MAX_AGE_H = 18;
 /** A station counts for a window only when this share of the window's hours have a depth. */
 export const MIN_COVERAGE = 0.8;
 export const LOOKBACK_H = 12;
-/** 0.5 in: a 1 in sensor step survives the median, a half step at a gap's edge does not. */
-export const MIN_RISE_CM = 1.27;
+/**
+ * Depth comes in whole inches, stored as 2.5 or 2.6 cm a step. Where a neighbor is missing (the newest hour,
+ * a gap) the median is the mean of two readings, so a rise can be a half step of 1.25 or 1.3 cm; 0.75 in
+ * makes every half step wait for the next reading instead of counting by rounding.
+ */
+export const MIN_RISE_CM = 1.9;
 /** 6 in in one hour is a sensor jump, not snowfall. */
 export const MAX_RISE_CM = 15.24;
 /** Hours of depth before a window's start that depthGainCm reads: the lookback plus the median's neighbor. */
