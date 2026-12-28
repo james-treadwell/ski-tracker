@@ -39,7 +39,7 @@ import { insertChunked, mapLimit, type RunSummary, trackRun } from './run';
  * all its points; Open-Meteo answers bursts of parallel requests with "429: Too many concurrent requests".
  */
 const MODEL_CONCURRENCY = 2;
-/** forecast_hourly has 12 columns; 2,000 rows = 24k bind parameters per insert. */
+/** forecast_hourly has 20 columns; 2,000 rows = 40k bind parameters per insert (Postgres allows 65,535). */
 const INSERT_CHUNK = 2000;
 const DISCUSSIONS_KEPT = 5;
 /** Days re-fetched each run: enough for late QC corrections, and one failed run heals the next day. */

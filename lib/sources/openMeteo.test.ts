@@ -1,4 +1,6 @@
+import { getTableColumns } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { forecastHourly } from '../db/schema';
 import {
   ALL_FORECAST_MODELS,
   aggregateEnsemble6h,
@@ -145,6 +147,13 @@ describe('fetchForecast', () => {
     expect(meter.mock.calls).toEqual([[3]]); // HRRR's 15 fields × 2 models = 30 series
     expect(res.byModel.hrrr[0].wind850Kph).toBe(1);
     expect(res.byModel.nbm[0]).toMatchObject({ windKph: 1, wind850Kph: null });
+  });
+
+  it('returns only fields that have a forecast_hourly column of the same name', async () => {
+    mockFetch(body(['gfs_global'], () => 1));
+    const [row] = (await fetchForecast(point, ['gfs'])).byModel.gfs;
+    const columns = Object.keys(getTableColumns(forecastHourly));
+    for (const field of Object.keys(row)) expect(columns, field).toContain(field);
   });
 
   it('reads unsuffixed keys when a single model is requested', async () => {

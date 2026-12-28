@@ -10,7 +10,7 @@ import { type BlendedRow, type EnsembleWindow, HORIZON_H, type ModelSeries, arch
 import { type SkillRow, skillWeightsFor } from '../blend/weights';
 import type { ForecastModel } from '../sources/openMeteo';
 
-/** blended_forecast has 12 columns; 2,000 rows = 24k bind parameters per insert. */
+/** blended_forecast has 19 columns; 2,000 rows = 38k bind parameters per insert (Postgres allows 65,535). */
 const UPSERT_CHUNK = 2000;
 /** Raw hourly rows are pruned after 48 h, so no usable run is older. */
 const RUN_LOOKBACK_H = 48;

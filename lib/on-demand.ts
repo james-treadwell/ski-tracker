@@ -43,7 +43,7 @@ export const CLAIM_TTL_MS = 5 * 60_000;
 const FORECAST_HORIZON: Horizon = { forecastDays: 11 };
 const ENSEMBLE_HORIZON: Horizon = { forecastDays: ENSEMBLE_DAYS };
 const BANDS = ['base', 'mid', 'summit'] as const;
-/** forecast_hourly has 11 columns; 2,000 rows = 22k bind parameters per insert. */
+/** forecast_hourly has 20 columns; 2,000 rows = 40k bind parameters per insert (Postgres allows 65,535). */
 const INSERT_CHUNK = 2000;
 
 /**
