@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./db/client', () => ({ db: {} }));
 const { planTiers, SCHEDULED_CALLS_PER_RESORT, SCHEDULED_RUNS_PER_DAY, SEED_SLUGS, viewWindowStart } = await import('./promotion');
+const { GLOBAL_RUNS, SHORT_RANGE_RUNS } = await import('./jobs/ingest');
+const { forecastCallWeight } = await import('./sources/openMeteo');
+const { SHARES } = await import('./budget');
 type TierCandidate = import('./promotion').TierCandidate;
 type TierPlan = import('./promotion').TierPlan;
 
@@ -36,9 +39,21 @@ const applied = (candidates: TierCandidate[], p: TierPlan) =>
   );
 
 describe('SCHEDULED_CALLS_PER_RESORT', () => {
-  it('matches what 20 tracked resorts measured: 4,904 calls a day', () => {
-    expect(SCHEDULED_CALLS_PER_RESORT).toBe(245.2);
-    expect(SCHEDULED_CALLS_PER_RESORT * 20).toBeCloseTo(4_904, 6);
+  it('projects 298 calls a day a resort: 5,960 for the 20 seed resorts, inside the scheduled share', () => {
+    expect(SCHEDULED_CALLS_PER_RESORT).toBe(298);
+    expect(SCHEDULED_CALLS_PER_RESORT * 20).toBeCloseTo(5_960, 6);
+    expect(SCHEDULED_CALLS_PER_RESORT * 20).toBeLessThan(SHARES.scheduled);
+  });
+
+  it('keeps the deterministic runs at 60 points under the scheduled share less the ensembles’ 824', () => {
+    const POINTS = 60;
+    const perDay = (runs: typeof SHORT_RANGE_RUNS, runsPerDay: number) =>
+      runsPerDay * runs.reduce((sum, [model, horizon]) => sum + forecastCallWeight([model], horizon, POINTS), 0);
+    const deterministic = perDay(SHORT_RANGE_RUNS, SCHEDULED_RUNS_PER_DAY['short-range']) + perDay(GLOBAL_RUNS, SCHEDULED_RUNS_PER_DAY.global);
+    // Fields a model provides / 10, at least 1: 24 × (HRRR 1.5 + NBM 1.0) × 60 = 3,600, plus
+    // 4 × (GFS 1.5 + ECMWF 1.0 + ICON 1.5 + GEM 1.4 + NBM 1.0) × 60 = 1,536.
+    expect(deterministic).toBeCloseTo(5_136, 6);
+    expect(deterministic).toBeLessThan(SHARES.scheduled - 824);
   });
 
   it("counts each job's runs a day from its vercel.json schedule", () => {
