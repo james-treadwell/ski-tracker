@@ -20,7 +20,8 @@ import { ON_DEMAND_SOURCE, reserveOnDemand } from './budget';
 import { db } from './db/client';
 import { blendedForecast, ensemble6h, forecastHourly, forecastPoints, ingestRuns, resorts } from './db/schema';
 import { isFresh, type RefreshStatus } from './forecast-refresh';
-import { BLEND_ENSEMBLES, BLEND_FIELDS, ENSEMBLE_DAYS, RUN_SOURCES, runBlend } from './jobs/blend';
+import { BLEND_FIELDS } from './blend/forecast';
+import { BLEND_ENSEMBLES, ENSEMBLE_DAYS, RUN_SOURCES, runBlend } from './jobs/blend';
 import {
   ALL_FORECAST_MODELS,
   type CallMeter,

@@ -5,13 +5,17 @@
  * and a Kuchera SLR from the weighted column T_max. Per period: hourly SWE and snow summed, P10/P90
  * from the pooled ensemble's ratios over the same period, and a high/medium/low confidence label from
  * the relative range and how far the models' own totals disagree.
+ *
+ * Hourly rows also carry the weather, blended from the same models with the same weights as the snow
+ * that hour (blendWeather).
  */
-import type { ForecastModel } from '../sources/openMeteo';
+import type { ForecastField, ForecastModel } from '../sources/openMeteo';
 import { aggregate, type ConfidenceLabel, confidenceLabel, modelDisagreement, relativeSpread } from './aggregate';
 import { blendSwe, type BlendMember, type BlendWeights, type EnsembleSwe, snowPercentiles } from './blend';
 import { clamp, columnMaxTempC, snowFraction, snowLevelM } from './phase';
 import { kucheraSlr } from './slr';
 import { weightsFor } from './weights';
+import { fromUv, summitWind, toUv } from './wind';
 
 const HOUR_S = 3600;
 const ENSEMBLE_WINDOW_S = 6 * HOUR_S;
@@ -29,16 +33,31 @@ export const PERIODS = [
 ] as const;
 export type Period = (typeof PERIODS)[number][0] | 'hourly';
 
+/** The forecast_hourly fields a ModelSeries holds: what loadSeries reads, and all an on-demand refresh fetches. */
+export const BLEND_FIELDS = [
+  'qpfMm',
+  'tempC',
+  't700C',
+  'freezingLevelM',
+  'rhPct',
+  'cloudPct',
+  'weatherCode',
+  'windKph',
+  'gustKph',
+  'windDirDeg',
+  'wind850Kph',
+  'wind850DirDeg',
+  'wind700Kph',
+  'wind700DirDeg',
+] as const satisfies readonly ForecastField[];
+export type BlendField = (typeof BLEND_FIELDS)[number];
+
 /** One model's hourly values at a point, from its latest run(s). Times are end-of-hour stamps (unix s). */
-export interface ModelSeries {
+export type ModelSeries = {
   model: ForecastModel;
   t: number[];
   leadH: number[];
-  qpfMm: (number | null)[];
-  tempC: (number | null)[];
-  t700C: (number | null)[];
-  freezingLevelM: (number | null)[];
-}
+} & Record<BlendField, (number | null)[]>;
 
 /** One ensemble's 6-hour SWE percentiles (mm); validStart is the window start (unix s). */
 export interface EnsembleWindow {
@@ -52,6 +71,8 @@ export interface EnsembleWindow {
 
 export interface PointBlendInput {
   elevM: number;
+  /** A summit point takes its wind from the pressure levels (summitWind), not the models' 10 m wind. */
+  summit: boolean;
   /** Top of the current hour (unix s). The first hour covered is startS..startS+1h. */
   startS: number;
   series: readonly ModelSeries[];
@@ -63,7 +84,19 @@ export interface PointBlendInput {
   weightFor?: (model: ForecastModel, leadHours: number) => number;
 }
 
-export interface BlendedRow {
+/** Blended weather at one hour; on BlendedRow, hourly rows only (null on periods). */
+export interface Weather {
+  windKph: number | null;
+  gustKph: number | null;
+  /** Where the wind blows from, degrees clockwise from north. */
+  windDirDeg: number | null;
+  rhPct: number | null;
+  cloudPct: number | null;
+  /** WMO weather code. */
+  weatherCode: number | null;
+}
+
+export interface BlendedRow extends Weather {
   period: Period;
   validStart: Date;
   validEnd: Date;
@@ -89,6 +122,94 @@ interface BlendedHour {
   snowLevelM: number | null;
   /** Weighted mean 2 m temperature over the models that have one. */
   tempC: number | null;
+  weather: Weather;
+}
+
+/** One weighted model's weather at one hour, as blendWeather reads it. */
+interface WeatherSample {
+  w: number;
+  rhPct: number | null;
+  cloudPct: number | null;
+  weatherCode: number | null;
+  windKph: number | null;
+  gustKph: number | null;
+  windDirDeg: number | null;
+}
+
+/** A model's weather at index i; at a summit its wind comes from the pressure levels. */
+function weatherSample(input: PointBlendInput, s: ModelSeries, i: number, w: number): WeatherSample {
+  const wind = input.summit
+    ? summitWind(
+        input.elevM,
+        { wind850Kph: s.wind850Kph[i], wind850DirDeg: s.wind850DirDeg[i], wind700Kph: s.wind700Kph[i], wind700DirDeg: s.wind700DirDeg[i] },
+        { windKph: s.windKph[i], gustKph: s.gustKph[i] },
+      )
+    : { kph: s.windKph[i], gustKph: s.gustKph[i], dirDeg: s.windDirDeg[i] };
+  return {
+    w,
+    rhPct: s.rhPct[i],
+    cloudPct: s.cloudPct[i],
+    weatherCode: s.weatherCode[i],
+    windKph: wind?.kph ?? null,
+    gustKph: wind?.gustKph ?? null,
+    windDirDeg: wind?.dirDeg ?? null,
+  };
+}
+
+/** A mean vector shorter than this (km/h) has no direction worth showing: it rounds to 0.0. */
+const CALM_KPH = 0.05;
+/** Weight sums closer than this count as a tie. */
+const TIE_EPS = 1e-9;
+
+function weightedMean(samples: readonly WeatherSample[], value: (s: WeatherSample) => number | null): number | null {
+  let w = 0;
+  let sum = 0;
+  for (const s of samples) {
+    const x = value(s);
+    if (x === null) continue;
+    w += s.w;
+    sum += s.w * x;
+  }
+  return w > 0 ? sum / w : null;
+}
+
+/** Direction of the weighted mean wind vector; null when no model has one or the vectors cancel. */
+function meanDirection(samples: readonly WeatherSample[]): number | null {
+  let w = 0;
+  const sum = { u: 0, v: 0 };
+  for (const s of samples) {
+    if (s.windKph === null || s.windDirDeg === null) continue;
+    const uv = toUv(s.windKph, s.windDirDeg);
+    w += s.w;
+    sum.u += s.w * uv.u;
+    sum.v += s.w * uv.v;
+  }
+  if (w === 0) return null;
+  const mean = fromUv({ u: sum.u / w, v: sum.v / w });
+  return mean.kph < CALM_KPH ? null : mean.dirDeg;
+}
+
+/** The code with the most weight; on a tie, the higher (more severe) code. */
+function pluralityCode(samples: readonly WeatherSample[]): number | null {
+  const byCode = new Map<number, number>();
+  for (const s of samples) if (s.weatherCode !== null) byCode.set(s.weatherCode, (byCode.get(s.weatherCode) ?? 0) + s.w);
+  let best: { code: number; w: number } | null = null;
+  for (const [code, w] of byCode) {
+    if (!best || w > best.w + TIE_EPS || (Math.abs(w - best.w) <= TIE_EPS && code > best.code)) best = { code, w };
+  }
+  return best?.code ?? null;
+}
+
+/** Each variable averaged over the models that have it, their weights renormalized. */
+function blendWeather(samples: readonly WeatherSample[]): Weather {
+  return {
+    windKph: weightedMean(samples, (s) => s.windKph),
+    gustKph: weightedMean(samples, (s) => s.gustKph),
+    windDirDeg: meanDirection(samples),
+    rhPct: weightedMean(samples, (s) => s.rhPct),
+    cloudPct: weightedMean(samples, (s) => s.cloudPct),
+    weatherCode: pluralityCode(samples),
+  };
 }
 
 /** Blend every model at one hour; null when no weighted model has a value. */
@@ -102,6 +223,7 @@ function blendHour(input: PointBlendInput, stamp: number, index: Map<ForecastMod
   let tSum = 0;
   let t2W = 0;
   let t2Sum = 0;
+  const weather: WeatherSample[] = [];
 
   for (const s of input.series) {
     const i = index.get(s.model)?.get(stamp);
@@ -124,13 +246,21 @@ function blendHour(input: PointBlendInput, stamp: number, index: Map<ForecastMod
       t2W += w;
       t2Sum += w * s.tempC[i]!;
     }
+    weather.push(weatherSample(input, s, i, w));
   }
 
   const sweMm = blendSwe(members, weights);
   if (sweMm === null) return null;
   const slr = tW > 0 ? kucheraSlr(tSum / tW) : 0;
   const byModel = new Map(members.map((m) => [m.model, m.qpfMm * m.snowFraction]));
-  return { sweMm, byModel, snowMm: sweMm * slr, snowLevelM: wSum > 0 ? slSum / wSum : null, tempC: t2W > 0 ? t2Sum / t2W : null };
+  return {
+    sweMm,
+    byModel,
+    snowMm: sweMm * slr,
+    snowLevelM: wSum > 0 ? slSum / wSum : null,
+    tempC: t2W > 0 ? t2Sum / t2W : null,
+    weather: blendWeather(weather),
+  };
 }
 
 /** Member-weighted mean of each ensemble's percentiles, per 6 h window. */
@@ -179,6 +309,21 @@ export function confidenceFromRange(p10: number, p90: number, hasEnsemble: boole
 }
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const orNull = <T>(x: T | null, f: (x: T) => number) => (x === null ? null : f(x));
+
+const NO_WEATHER: Weather = { windKph: null, gustKph: null, windDirDeg: null, rhPct: null, cloudPct: null, weatherCode: null };
+
+function roundWeather(w: Weather): Weather {
+  return {
+    windKph: orNull(w.windKph, r1),
+    gustKph: orNull(w.gustKph, r1),
+    windDirDeg: orNull(w.windDirDeg, (d) => Math.round(d) % 360),
+    rhPct: orNull(w.rhPct, Math.round),
+    cloudPct: orNull(w.cloudPct, Math.round),
+    weatherCode: orNull(w.weatherCode, Math.round),
+  };
+}
 
 function toRow(
   period: Period,
@@ -192,7 +337,7 @@ function toRow(
   ens: EnsembleSwe | undefined,
   /** Each model's SWE total over the period; leave out for hourly rows. */
   modelTotals?: readonly number[],
-): BlendedRow {
+): Omit<BlendedRow, keyof Weather> {
   // Effective SLR for the period; any value works when there's no SWE.
   const slr = sweMm > 0 ? snowMm / sweMm : 0;
   const p = snowPercentiles(sweMm, slr, bias, ens);
@@ -256,7 +401,7 @@ export function blendPoint(input: PointBlendInput): BlendedRow[] {
     const fromS = input.startS + i * HOUR_S;
     const window = pooled.get(Math.floor(fromS / ENSEMBLE_WINDOW_S) * ENSEMBLE_WINDOW_S);
     const h = hours[i];
-    rows.push(toRow('hourly', fromS, fromS + HOUR_S, h.sweMm, h.snowMm, h.snowLevelM, h.tempC, bias, window));
+    rows.push({ ...toRow('hourly', fromS, fromS + HOUR_S, h.sweMm, h.snowMm, h.snowLevelM, h.tempC, bias, window), ...roundWeather(h.weather) });
   }
 
   const sweTotals = (n: number) => aggregate(hours.map((h) => h.sweMm), n)[0];
@@ -264,8 +409,8 @@ export function blendPoint(input: PointBlendInput): BlendedRow[] {
   for (const [period, n] of PERIODS) {
     if (hours.length < n) continue;
     const toS = input.startS + n * HOUR_S;
-    rows.push(
-      toRow(
+    rows.push({
+      ...toRow(
         period,
         input.startS,
         toS,
@@ -277,7 +422,8 @@ export function blendPoint(input: PointBlendInput): BlendedRow[] {
         ensembleForPeriod(pooled, input.startS, toS),
         modelTotals(hours.slice(0, n)),
       ),
-    );
+      ...NO_WEATHER,
+    });
   }
   return rows;
 }

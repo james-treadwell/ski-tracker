@@ -288,7 +288,7 @@ export async function getResortModels(slug: string) {
           // The newest run covers the first hour; NBM's later hours can come from its older 11-day run.
           issuedAt: s.t.length ? new Date((s.t[0] - s.leadH[0] * 3600) * 1000) : null,
           hoursCovered: s.t.length,
-          totals: blendPoint({ elevM: p.elevM, startS, series: [s], ensemble: [], weightFor: () => 1 })
+          totals: blendPoint({ elevM: p.elevM, summit: p.band === 'summit', startS, series: [s], ensemble: [], weightFor: () => 1 })
             .filter((r) => r.period !== 'hourly')
             .map(({ period, validStart, validEnd, snowP50Cm, sweP50Mm, snowLevelM }) => ({ period, validStart, validEnd, snowCm: snowP50Cm, sweMm: sweP50Mm, snowLevelM })),
         })),
