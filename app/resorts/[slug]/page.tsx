@@ -198,7 +198,10 @@ async function ResortBody({ slug }: { slug: string }) {
         </Tabs>
       )}
 
-      {conditions && <PastSnowSummary pastSnow={conditions.pastSnow} units={units} timeZone={tz} />}
+      {/* On-demand resorts have no hourly SNOTEL or steady model history, so their past snow is mostly unknown. */}
+      {conditions && resort.tier === "tracked" && (
+        <PastSnowSummary pastSnow={conditions.pastSnow} units={units} timeZone={tz} />
+      )}
       <div className="grid gap-6 lg:grid-cols-2">
         <DiscussionCard discussion={discussion} timeZone={tz} />
         <ObservedCard conditions={conditions} units={units} />

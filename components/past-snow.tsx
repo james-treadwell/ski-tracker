@@ -40,56 +40,39 @@ export function pastSnowText(w: PastSnowWindow, units: Units, timeZone: string):
   };
 }
 
-/**
- * Observed new snow over the past 24 h, 72 h and 7 days, each with its source and time. `compact` drops
- * the card and the detail line, for a small card such as a favorite.
- */
-export function PastSnowSummary({
-  pastSnow,
-  units,
-  timeZone,
-  compact = false,
-}: {
-  pastSnow: PastSnow;
-  units: Units;
-  timeZone: string;
-  compact?: boolean;
-}) {
-  const windows = (
-    <dl className={compact ? "grid grid-cols-3 gap-2" : "grid gap-4 sm:grid-cols-3"}>
-      {(Object.keys(WINDOWS) as Window[]).map((window) => {
-        const text = pastSnowText(pastSnow[window], units, timeZone);
-        return (
-          <div key={window} className="flex flex-col gap-1">
-            <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{WINDOW_LABEL[window]}</dt>
-            <dd className="flex flex-col items-start gap-1">
-              <span className={`${compact ? "text-lg" : "text-2xl sm:text-3xl"} font-semibold tabular-nums`}>{text.amount}</span>
-              {text.known ? (
-                <>
-                  <Badge variant={SOURCE_VARIANT[text.source]}>{text.chip}</Badge>
-                  <span className="text-xs text-muted-foreground">
-                    {text.asOf}
-                    {!compact && <> · {text.detail}</>}
-                  </span>
-                </>
-              ) : (
-                <span className="text-xs text-muted-foreground">{text.reason}</span>
-              )}
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
-  );
-  if (compact) return windows;
-
+/** Observed new snow over the past 24 h, 72 h and 7 days, each with its source and time. */
+export function PastSnowSummary({ pastSnow, units, timeZone }: { pastSnow: PastSnow; units: Units; timeZone: string }) {
   return (
     <Card>
       <CardHeader>
         <CardTitle>Recent snowfall</CardTitle>
         <CardDescription>Observed new snow, and where each number comes from.</CardDescription>
       </CardHeader>
-      <CardContent>{windows}</CardContent>
+      <CardContent>
+        <dl className="grid gap-4 sm:grid-cols-3">
+          {(Object.keys(WINDOWS) as Window[]).map((window) => {
+            const text = pastSnowText(pastSnow[window], units, timeZone);
+            return (
+              <div key={window} className="flex flex-col gap-1">
+                <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{WINDOW_LABEL[window]}</dt>
+                <dd className="flex flex-col items-start gap-1">
+                  <span className="text-2xl font-semibold tabular-nums sm:text-3xl">{text.amount}</span>
+                  {text.known ? (
+                    <>
+                      <Badge variant={SOURCE_VARIANT[text.source]}>{text.chip}</Badge>
+                      <span className="text-xs text-muted-foreground">
+                        {text.asOf} · {text.detail}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">{text.reason}</span>
+                  )}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      </CardContent>
     </Card>
   );
 }
