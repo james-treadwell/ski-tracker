@@ -105,8 +105,9 @@ async function scheduledCallsToday(now: Date): Promise<number> {
 }
 
 /**
- * Hourly: HRRR and NBM for the next 48 h at every tracked point, then the blend, then the "forecast" cache
- * tag is expired so the next page visit reads the new blend. The blend runs even if an ingest
+ * Hourly: HRRR and NBM for the next 48 h at every tracked point, then the blend, then the "forecast" and
+ * "conditions" cache tags are expired so the next page visit reads the new blend and the past snow it
+ * archived. The blend runs even if an ingest
  * failed: it uses each model's latest good run, and the hour has moved on regardless.
  *
  * Over the scheduled share of the Open-Meteo budget (lib/budget.ts), odd UTC hours skip the
@@ -120,7 +121,10 @@ export async function shortRange(): Promise<RunSummary[]> {
     : await mapLimit(SHORT_RANGE_RUNS, MODEL_CONCURRENCY, ([m, h]) => ingestForecastModel(m, h));
   const blend = await trackRun({ source: 'blend' }, async () => ({ rows: (await runBlend()).rows }));
   // { expire: 0 }: route handlers can't use updateTag, and 'max' would serve the old blend once more.
-  if (blend.status === 'ok') revalidateTag(FORECAST_TAG, { expire: 0 });
+  if (blend.status === 'ok') {
+    revalidateTag(FORECAST_TAG, { expire: 0 });
+    revalidateTag(CONDITIONS_TAG, { expire: 0 });
+  }
   return [...ingests, blend];
 }
 
@@ -324,7 +328,8 @@ async function ingestAvalanche(): Promise<RunSummary> {
 
 /**
  * Hourly: the last `hours` of SNOTEL readings for every station linked to a tracked resort, upserted so
- * a rerun overwrites rather than duplicates, and late QC corrections land.
+ * a rerun overwrites rather than duplicates, and late QC corrections land. Past snow reads them, so the
+ * "conditions" cache tag is expired when any were written.
  */
 export async function hourlyObservations(hours = 48): Promise<RunSummary[]> {
   const run = await trackRun({ source: 'snotel-hourly' }, async ({ addCalls }) => {
@@ -354,5 +359,6 @@ export async function hourlyObservations(hours = 48): Promise<RunSummary[]> {
     );
     return { rows: rows.length };
   });
+  if (run.status === 'ok' && run.rows > 0) revalidateTag(CONDITIONS_TAG, { expire: 0 });
   return [run];
 }
