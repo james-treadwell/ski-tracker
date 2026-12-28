@@ -340,8 +340,8 @@ export async function fetchForecast(
 /**
  * Forecasts for many points, up to 100 per request (one request instead of one per point). Results
  * are in the same order as `points`. `meter` gets each request attempt's call weight. `fields` narrows
- * the variables requested (and paid for); a model's fields it doesn't provide are never requested
- * for it alone, and come back null like the fields left out.
+ * the variables requested (and paid for). Each model returns only the fields it provides; the rest
+ * come back null, like the fields left out.
  */
 export async function fetchForecastMany(
   points: readonly ForecastPoint[],
