@@ -140,33 +140,75 @@ describe('estimateNewSnow source priority', () => {
 
     const e = estimateNewSnow(input(now, { stations: [good, poor] }))['72h'];
 
-    expect(e).toEqual({ source: 'snotel', cm: expect.closeTo(goodGain, 9), stations: 1 });
+    expect(e).toEqual({ source: 'snotel', cm: expect.closeTo(goodGain, 9), stations: 1, asOf: now });
     expect(sourceLabel(e)).toBe('SNOTEL, 1 station');
   });
 
-  it('falls back to the blend archive, counting only hours in the window', () => {
-    const fromS = now - 24 * HOUR_S;
-    const poor = thinned('874:CO:SNTL', now - 168 * HOUR_S, now, () => true);
-    const archive: ArchiveHour[] = [
-      { validTime: now - 168 * HOUR_S, snowCm: 50 },
-      { validTime: fromS, snowCm: 40 },
-      { validTime: fromS + HOUR_S, snowCm: 1 },
-      { validTime: now - 2 * HOUR_S, snowCm: 2 },
-      { validTime: now - HOUR_S, snowCm: 3 },
-      { validTime: now, snowCm: 4 },
+  it("dates SNOTEL by the newest depth reading in the window, not the clock or later readings", () => {
+    const lateNow = now + 40 * 60;
+    const missingLastTwo = (triplet: string): StationSeries =>
+      thinned(triplet, now - 2 * HOUR_S, now, () => true);
+
+    const e = estimateNewSnow(input(lateNow, { stations: [missingLastTwo('874:CO:SNTL'), missingLastTwo('840:CO:SNTL')] }));
+
+    expect(e['72h']).toMatchObject({ source: 'snotel', asOf: now - 2 * HOUR_S });
+  });
+
+  describe('blend archive fallback', () => {
+    const noStations = { stations: [] };
+    /** One row per hour for hours (now - n h, now], snowing 1 cm an hour, plus rows just outside the window. */
+    const archiveOf = (n: number, skip: (i: number) => boolean = () => false): ArchiveHour[] => [
+      { validTime: now - 24 * HOUR_S, snowCm: 40 },
+      ...Array.from({ length: n }, (_, i) => ({ validTime: now - i * HOUR_S, snowCm: 1 })).filter((_, i) => !skip(i)),
       { validTime: now + HOUR_S, snowCm: 60 },
     ];
 
-    const e = estimateNewSnow(input(now + 37 * 60, { stations: [poor], archive }));
+    it('sums only the hours in the window once they cover 90% of it (22 of 24 h)', () => {
+      const archive = archiveOf(24, (i) => i === 5 || i === 9);
 
-    expect(e['24h']).toEqual({ source: 'blend', cm: 10, hours: 4, of: 24 });
-    expect(e['7d']).toEqual({ source: 'blend', cm: 50, hours: 5, of: 168 });
-    expect(sourceLabel(e['7d'])).toBe('Forecast archive, 5 of 168 h');
+      const e = estimateNewSnow(input(now + 37 * 60, { ...noStations, archive }))['24h'];
+
+      expect(e).toEqual({ source: 'blend', cm: 22, hours: 22, of: 24, asOf: now });
+      expect(sourceLabel(e)).toBe('Forecast archive, 22 of 24 h');
+    });
+
+    it('dates the blend by the newest archive hour in the window', () => {
+      const archive = archiveOf(24).filter((a) => a.validTime !== now && a.validTime !== now + HOUR_S);
+
+      expect(estimateNewSnow(input(now, { ...noStations, archive }))['24h']).toMatchObject({ source: 'blend', asOf: now - HOUR_S });
+    });
+
+    it('says the model history is partial under 90% (21 of 24 h), and never sums it', () => {
+      const archive = archiveOf(24, (i) => i < 3);
+
+      const e = estimateNewSnow(input(now, { ...noStations, archive }));
+
+      expect(e['24h']).toEqual({ source: 'none', cm: null, reason: 'model-partial', hours: 21, of: 24 });
+      expect(e['7d']).toEqual({ source: 'none', cm: null, reason: 'model-partial', hours: 22, of: 168 });
+      expect(sourceLabel(e['7d'])).toBe('No data (forecast archive 22 of 168 h)');
+    });
+
+    it('still uses a full archive when the linked stations have gaps', () => {
+      const gappy = thinned('874:CO:SNTL', now - 168 * HOUR_S, now, () => true);
+
+      expect(estimateNewSnow(input(now, { stations: [gappy], archive: archiveOf(24) }))['24h']).toMatchObject({ source: 'blend', cm: 24 });
+    });
   });
 
-  it('reports none with no source at all', () => {
+  it('blames SNOTEL gaps before a partial archive when stations are linked', () => {
+    const gappy = thinned('874:CO:SNTL', now - 168 * HOUR_S, now, () => true);
+    const archive: ArchiveHour[] = [{ validTime: now, snowCm: 3 }];
+
+    const e = estimateNewSnow(input(now, { stations: [gappy], archive }));
+
+    expect(e['72h']).toEqual({ source: 'none', cm: null, reason: 'snotel-gaps' });
+    expect(sourceLabel(e['72h'])).toBe('No data (SNOTEL gaps)');
+  });
+
+  it('reports no source with no station and no archive', () => {
     const e = estimateNewSnow(input(now));
-    expect(e).toEqual({ '24h': { source: 'none', cm: null }, '72h': { source: 'none', cm: null }, '7d': { source: 'none', cm: null } });
+    const none = { source: 'none', cm: null, reason: 'no-source' };
+    expect(e).toEqual({ '24h': none, '72h': none, '7d': none });
     expect(sourceLabel(e['72h'])).toBe('No data');
   });
 
