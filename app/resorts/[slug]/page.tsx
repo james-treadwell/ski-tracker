@@ -23,6 +23,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ForecastPlaceholder, ForecastRefresh, RefreshNote } from "@/components/forecast-refresh";
 import { HourlySnowChart, type HourlyPoint } from "@/components/hourly-snow-chart";
+import { PastSnowSummary } from "@/components/past-snow";
 import {
   afdExcerpt,
   confidenceLevel,
@@ -197,6 +198,10 @@ async function ResortBody({ slug }: { slug: string }) {
         </Tabs>
       )}
 
+      {/* On-demand resorts have no hourly SNOTEL or steady model history, so their past snow is mostly unknown. */}
+      {conditions && resort.tier === "tracked" && (
+        <PastSnowSummary pastSnow={conditions.pastSnow} units={units} timeZone={tz} />
+      )}
       <div className="grid gap-6 lg:grid-cols-2">
         <DiscussionCard discussion={discussion} timeZone={tz} />
         <ObservedCard conditions={conditions} units={units} />
