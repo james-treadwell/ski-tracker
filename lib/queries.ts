@@ -5,7 +5,7 @@
  * Every query is cached ('use cache') and tagged. Jobs expire the tags when the data changes:
  *   - "forecast": short-range, after each blend (hourly)
  *   - "forecast:<slug>": one resort's forecast, after an on-demand refresh of it (lib/on-demand.ts)
- *   - "conditions": observations, after SNOTEL (daily)
+ *   - "conditions": observations and past snow, after SNOTEL (daily and hourly) and each blend (hourly)
  *   - "nws": nws, after the forecast discussions (every 3 h)
  * cacheLife is only a backstop in case a revalidation is missed.
  */
@@ -28,6 +28,9 @@ import {
   snotelStations,
 } from './db/schema';
 import { currentHourS, loadEnsemble, loadSeries } from './jobs/blend';
+import { estimateNewSnow } from './observed/estimate';
+import { loadEstimateInputs } from './observed/load';
+import { toPastSnow } from './observed/past-snow';
 
 export const FORECAST_TAG = 'forecast';
 /** One resort's forecast queries, so its refresh doesn't expire every other resort's. */
@@ -301,9 +304,10 @@ export async function getResortModels(slug: string) {
 // ---------------------------------------------------------------------------
 
 /**
- * Observed conditions: the resort's SNOTEL stations with their last 14 days, the latest resort
- * reports, and the latest avalanche danger rating for the zone covering the resort (null if none,
- * check its date before calling it today's). Null for an unknown slug.
+ * Observed conditions: new snow over the past 24 h, 72 h and 7 days (lib/observed), the resort's SNOTEL
+ * stations with their last 14 days, the latest resort reports, and the latest avalanche danger rating for
+ * the zone covering the resort (null if none, check its date before calling it today's). Null for an
+ * unknown slug.
  */
 export async function getResortConditions(slug: string) {
   'use cache';
@@ -314,7 +318,8 @@ export async function getResortConditions(slug: string) {
   if (!resort) return null;
   const since = new Date(Date.now() - CONDITIONS_DAYS * 86_400_000).toISOString().slice(0, 10);
 
-  const [stations, obs, reports, avalanche] = await Promise.all([
+  const [estimateInputs, stations, obs, reports, avalanche] = await Promise.all([
+    loadEstimateInputs([resort.id]),
     db
       .select({
         triplet: snotelStations.triplet,
@@ -364,6 +369,7 @@ export async function getResortConditions(slug: string) {
 
   return {
     resort: resort.info,
+    pastSnow: toPastSnow(estimateNewSnow(estimateInputs.get(resort.id)!)),
     stations: stations.map((s) => ({ ...s, days: obs.filter((o) => o.triplet === s.triplet).map((o) => o.day) })),
     reports,
     avalanche: avalanche.at(0) ?? null,
