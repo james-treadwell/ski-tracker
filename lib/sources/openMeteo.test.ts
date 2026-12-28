@@ -1,6 +1,19 @@
+import { getTableColumns } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALL_FORECAST_MODELS, aggregateEnsemble6h, callWeight, fetchEnsemble, fetchEnsembleMany, fetchForecast, fetchForecastMany, percentile } from './openMeteo';
-import { ensembleBody, forecastBody as body, H, T0 } from './openMeteo.fixtures';
+import { forecastHourly } from '../db/schema';
+import {
+  ALL_FORECAST_MODELS,
+  aggregateEnsemble6h,
+  callWeight,
+  fetchEnsemble,
+  fetchEnsembleMany,
+  fetchForecast,
+  fetchForecastMany,
+  fieldsFor,
+  forecastCallWeight,
+  percentile,
+} from './openMeteo';
+import { ensembleBody, forecastBody as body, FORECAST_VARS, H, T0, unitOf } from './openMeteo.fixtures';
 const point = { lat: 39.6403, lon: -106.3742, elevM: 3001 };
 
 function mockFetch(body: unknown, status = 200) {
@@ -81,9 +94,9 @@ describe('fetchForecast', () => {
     expect(url.searchParams.get('timezone')).toBe('UTC');
 
     expect(res.byModel.hrrr).toHaveLength(1);
-    expect(res.byModel.hrrr[0]).toMatchObject({ qpfMm: 1, tempC: -5, t850C: -5 });
+    expect(res.byModel.hrrr[0]).toMatchObject({ qpfMm: 1, tempC: -5, t700C: -5, wind700Kph: -5, t850C: null });
     expect(res.byModel.ecmwf).toHaveLength(2);
-    expect(res.byModel.ecmwf[1]).toMatchObject({ qpfMm: 2, t850C: null, freezingLevelM: null });
+    expect(res.byModel.ecmwf[1]).toMatchObject({ qpfMm: 2, t700C: null, freezingLevelM: null, windKph: null });
     expect(res.byModel.ecmwf[1].validTime.toISOString()).toBe('2026-12-03T01:00:00.000Z');
   });
 
@@ -94,7 +107,7 @@ describe('fetchForecast', () => {
     const params = new URL(fetch.mock.calls[0][0]).searchParams;
     expect(params.get('forecast_hours')).toBe('48');
     expect(params.has('forecast_days')).toBe(false);
-    expect(meter.mock.calls).toEqual([[1]]); // 6 variables, 1 location
+    expect(meter.mock.calls).toEqual([[1.5]]); // 15 variables, 1 location
   });
 
   it('requests and pays for only the fields asked for; the others come back null', async () => {
@@ -106,7 +119,41 @@ describe('fetchForecast', () => {
 
     expect(new URL(fetch.mock.calls[0][0]).searchParams.get('hourly')).toBe(only.join(','));
     expect(meter.mock.calls).toEqual([[2.4]]); // 4 fields × 6 models = 24 series, 11 days, 1 location
-    expect(res.byModel.gem[0]).toMatchObject({ qpfMm: 2, tempC: 2, t700C: 2, freezingLevelM: 2, snowfallCmRaw: null, t850C: null });
+    expect(res.byModel.gem[0]).toMatchObject({ qpfMm: 2, tempC: 2, t700C: 2, snowfallCmRaw: null, t850C: null });
+    // Each model keeps only what it provides: GEM has no freezing level, NBM no 700 hPa temperature.
+    expect(res.byModel.gem[0].freezingLevelM).toBeNull();
+    expect(res.byModel.nbm[0]).toMatchObject({ qpfMm: 2, tempC: 2, t700C: null, freezingLevelM: null });
+  });
+
+  it('asks a single model only for the fields it provides, and pays for those alone', async () => {
+    const nbmVars = FORECAST_VARS.filter((v) => !v.endsWith('hPa') && v !== 'freezing_level_height');
+    const fetch = mockFetch(body(['ncep_nbm_conus'], (v) => (v === 'weather_code' ? 71 : 4), nbmVars));
+    const meter = vi.fn();
+    const res = await fetchForecast(point, ['nbm'], { forecastHours: 48 }, meter);
+
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.get('hourly')!.split(',')).toEqual(nbmVars);
+    expect(nbmVars).toHaveLength(9);
+    expect(meter.mock.calls).toEqual([[1]]); // 9 series fit in one call
+    expect(res.byModel.nbm[0]).toMatchObject({ rhPct: 4, cloudPct: 4, weatherCode: 71, windKph: 4, gustKph: 4, windDirDeg: 4, wind700Kph: null });
+  });
+
+  it('pays for the shared hourly list once per model in a multi-model request', async () => {
+    const ids = ['ncep_hrrr_conus', 'ncep_nbm_conus'];
+    const fetch = mockFetch(body(ids, (v, id) => (id === 'ncep_nbm_conus' && (v.endsWith('hPa') || v === 'freezing_level_height') ? null : 1)));
+    const meter = vi.fn();
+    const res = await fetchForecast(point, ['hrrr', 'nbm'], { forecastDays: 10 }, meter);
+
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.get('hourly')!.split(',')).toEqual(FORECAST_VARS);
+    expect(meter.mock.calls).toEqual([[3]]); // HRRR's 15 fields × 2 models = 30 series
+    expect(res.byModel.hrrr[0].wind850Kph).toBe(1);
+    expect(res.byModel.nbm[0]).toMatchObject({ windKph: 1, wind850Kph: null });
+  });
+
+  it('returns only fields that have a forecast_hourly column of the same name', async () => {
+    mockFetch(body(['gfs_global'], () => 1));
+    const [row] = (await fetchForecast(point, ['gfs'])).byModel.gfs;
+    const columns = Object.keys(getTableColumns(forecastHourly));
+    for (const field of Object.keys(row)) expect(columns, field).toContain(field);
   });
 
   it('reads unsuffixed keys when a single model is requested', async () => {
@@ -170,14 +217,13 @@ describe('fetchEnsemble', () => {
 
 describe('multi-location requests', () => {
   const time = [T0, T0 + H];
-  const vars = ['precipitation', 'snowfall', 'temperature_2m', 'temperature_850hPa', 'temperature_700hPa', 'freezing_level_height'];
   const loc = (elevation: number, temp: number, locationId?: number) => ({
     latitude: 39.64,
     longitude: -106.37,
     elevation,
     ...(locationId !== undefined && { location_id: locationId }),
-    hourly_units: Object.fromEntries(vars.map((v) => [v, v === 'precipitation' ? 'mm' : v === 'snowfall' ? 'cm' : v === 'freezing_level_height' ? 'm' : '°C'])),
-    hourly: { time, ...Object.fromEntries(vars.map((v) => [v, time.map(() => (v === 'temperature_2m' ? temp : 1))])) },
+    hourly_units: Object.fromEntries(FORECAST_VARS.map((v) => [v, unitOf(v)])),
+    hourly: { time, ...Object.fromEntries(FORECAST_VARS.map((v) => [v, time.map(() => (v === 'temperature_2m' ? temp : 1))])) },
   });
   const pts = [
     { lat: 39.64, lon: -106.37, elevM: 2475 },
@@ -192,7 +238,7 @@ describe('multi-location requests', () => {
     const res = await fetchForecastMany(pts, ['gfs'], { forecastDays: 10 }, meter);
 
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(meter.mock.calls).toEqual([[3]]); // one call per location
+    expect(meter.mock.calls).toEqual([[4.5]]); // GFS's 15 fields: 1.5 calls per location
     const params = new URL(fetch.mock.calls[0][0]).searchParams;
     expect(params.get('latitude')).toBe('39.64,39.64,39.64');
     expect(params.get('elevation')).toBe('2475,3001,3527');
@@ -288,5 +334,29 @@ describe('callWeight (Open-Meteo docs formula)', () => {
     expect(callWeight({ series: 20, days: 28, locations: 1 })).toBe(4);
     // Few series over a long range still fit in one call: max(0.6, 16/14 × 0.6) < 1.
     expect(callWeight({ series: 6, days: 16, locations: 1 })).toBe(1);
+  });
+});
+
+describe('forecastCallWeight', () => {
+  it('counts each model only for the fields it provides when it is fetched alone', () => {
+    const at60 = (model: (typeof ALL_FORECAST_MODELS)[number], days: number) => forecastCallWeight([model], { forecastDays: days }, 60) / 60;
+    expect(fieldsFor('hrrr')).toHaveLength(15);
+    expect(at60('hrrr', 2)).toBe(1.5);
+    expect(at60('gfs', 10)).toBe(1.5);
+    expect(at60('icon', 10)).toBe(1.5);
+    expect(at60('gem', 10)).toBeCloseTo(1.4); // no freezing level
+    expect(at60('nbm', 11)).toBe(1); // 9 fields: no upper air
+    expect(at60('ecmwf', 10)).toBe(1);
+  });
+
+  it('counts the union of the models’ fields once per model when they share a request', () => {
+    expect(forecastCallWeight(['nbm', 'ecmwf'], { forecastDays: 10 }, 1)).toBeCloseTo(1.8); // 9 × 2
+    expect(forecastCallWeight(['hrrr', 'nbm'], { forecastDays: 10 }, 1)).toBe(3); // 15 × 2, NBM's missing 6 included
+    expect(forecastCallWeight(ALL_FORECAST_MODELS, { forecastDays: 11 }, 3, ['qpfMm', 't700C'])).toBeCloseTo(3.6); // 2 × 6 = 12 series
+  });
+
+  it('leaves out fields none of the models provide', () => {
+    expect(fieldsFor('ecmwf', ['qpfMm', 't700C', 'freezingLevelM'])).toEqual(['qpfMm']);
+    expect(forecastCallWeight(['nbm', 'ecmwf'], { forecastDays: 10 }, 1, ['qpfMm', 't700C', 'freezingLevelM'])).toBe(1); // 1 × 2 series
   });
 });

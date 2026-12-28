@@ -20,7 +20,8 @@ import { ON_DEMAND_SOURCE, reserveOnDemand } from './budget';
 import { db } from './db/client';
 import { blendedForecast, ensemble6h, forecastHourly, forecastPoints, ingestRuns, resorts } from './db/schema';
 import { isFresh, type RefreshStatus } from './forecast-refresh';
-import { BLEND_ENSEMBLES, BLEND_FIELDS, ENSEMBLE_DAYS, RUN_SOURCES, runBlend } from './jobs/blend';
+import { BLEND_FIELDS } from './blend/forecast';
+import { BLEND_ENSEMBLES, ENSEMBLE_DAYS, RUN_SOURCES, runBlend } from './jobs/blend';
 import {
   ALL_FORECAST_MODELS,
   type CallMeter,
@@ -43,12 +44,13 @@ export const CLAIM_TTL_MS = 5 * 60_000;
 const FORECAST_HORIZON: Horizon = { forecastDays: 11 };
 const ENSEMBLE_HORIZON: Horizon = { forecastDays: ENSEMBLE_DAYS };
 const BANDS = ['base', 'mid', 'summit'] as const;
-/** forecast_hourly has 11 columns; 2,000 rows = 22k bind parameters per insert. */
+/** forecast_hourly has 20 columns; 2,000 rows = 40k bind parameters per insert (Postgres allows 65,535). */
 const INSERT_CHUNK = 2000;
 
 /**
- * Calls one refresh sends when nothing is retried: the deterministic request is 4 fields × 6 models
- * = 24 series at 3 points (7.2), the ensembles 51 + 31 + 21 members at 1 point (10.3). 17.5 in all.
+ * Calls one refresh sends when nothing is retried: the deterministic request is 14 fields × 6 models
+ * = 84 series at 3 points (25.2; the models share one field list, so each pays for all 14), the
+ * ensembles 51 + 31 + 21 members at 1 point (10.3). 35.5 in all.
  */
 export const REFRESH_CALLS =
   forecastCallWeight(ALL_FORECAST_MODELS, FORECAST_HORIZON, BANDS.length, BLEND_FIELDS) +

@@ -21,11 +21,11 @@ const ENSEMBLE_URL = 'https://ensemble-api.open-meteo.com/v1/ensemble';
 /** Our model key → Open-Meteo model id. Keys are what we store in the database. */
 export const FORECAST_MODELS = {
   hrrr: 'ncep_hrrr_conus', // 3 km, ~48 h
-  nbm: 'ncep_nbm_conus', // NBM has no 850/700 hPa temps or freezing level
+  nbm: 'ncep_nbm_conus',
   gfs: 'gfs_global', // not gfs_seamless, which splices in HRRR and would double-count it
-  ecmwf: 'ecmwf_ifs', // 9 km HRES; no 850/700 hPa temps or freezing level
+  ecmwf: 'ecmwf_ifs', // 9 km HRES
   icon: 'icon_seamless',
-  gem: 'gem_seamless', // no freezing level
+  gem: 'gem_seamless',
 } as const;
 export type ForecastModel = keyof typeof FORECAST_MODELS;
 export const ALL_FORECAST_MODELS = Object.keys(FORECAST_MODELS) as ForecastModel[];
@@ -255,25 +255,67 @@ export type CallMeter = (calls: number) => void | Promise<void>;
 // Deterministic forecast
 // ---------------------------------------------------------------------------
 
+interface ForecastVar {
+  name: string;
+  unit: string;
+  /** The models that provide it; absent means every model. The others answer with an all-null series. */
+  models?: readonly ForecastModel[];
+}
+
+/** NBM and ECMWF return no pressure-level variables. */
+const UPPER_AIR_MODELS: readonly ForecastModel[] = ['hrrr', 'gfs', 'icon', 'gem'];
+
 const FORECAST_VARS = {
   qpfMm: { name: 'precipitation', unit: 'mm' },
   snowfallCmRaw: { name: 'snowfall', unit: 'cm' },
   tempC: { name: 'temperature_2m', unit: '°C' },
-  t850C: { name: 'temperature_850hPa', unit: '°C' },
-  t700C: { name: 'temperature_700hPa', unit: '°C' },
-  freezingLevelM: { name: 'freezing_level_height', unit: 'm' },
-} as const;
+  t850C: { name: 'temperature_850hPa', unit: '°C', models: UPPER_AIR_MODELS },
+  t700C: { name: 'temperature_700hPa', unit: '°C', models: UPPER_AIR_MODELS },
+  freezingLevelM: { name: 'freezing_level_height', unit: 'm', models: ['hrrr', 'gfs', 'icon'] },
+  rhPct: { name: 'relative_humidity_2m', unit: '%' },
+  cloudPct: { name: 'cloud_cover', unit: '%' },
+  weatherCode: { name: 'weather_code', unit: 'wmo code' },
+  windKph: { name: 'wind_speed_10m', unit: 'km/h' },
+  gustKph: { name: 'wind_gusts_10m', unit: 'km/h' },
+  windDirDeg: { name: 'wind_direction_10m', unit: '°' },
+  wind850Kph: { name: 'wind_speed_850hPa', unit: 'km/h', models: UPPER_AIR_MODELS },
+  wind850DirDeg: { name: 'wind_direction_850hPa', unit: '°', models: UPPER_AIR_MODELS },
+  wind700Kph: { name: 'wind_speed_700hPa', unit: 'km/h', models: UPPER_AIR_MODELS },
+  wind700DirDeg: { name: 'wind_direction_700hPa', unit: '°', models: UPPER_AIR_MODELS },
+} as const satisfies Record<string, ForecastVar>;
 export type ForecastField = keyof typeof FORECAST_VARS;
-const FORECAST_FIELDS = Object.keys(FORECAST_VARS) as ForecastField[];
+const ALL_FIELDS = Object.keys(FORECAST_VARS) as ForecastField[];
+/** What the scheduled jobs fetch: everything but t850C, which nothing reads. */
+const DEFAULT_FIELDS = ALL_FIELDS.filter((f) => f !== 't850C');
 
-/** Weight of one fetchForecastMany request: every field of every model counts as a series. */
+const provides = (model: ForecastModel, field: ForecastField) => {
+  const { models } = FORECAST_VARS[field] as ForecastVar;
+  return !models || models.includes(model);
+};
+
+/** The fields in `wanted` that `model` provides. */
+export function fieldsFor(model: ForecastModel, wanted: readonly ForecastField[] = DEFAULT_FIELDS): ForecastField[] {
+  return wanted.filter((f) => provides(model, f));
+}
+
+/**
+ * The `hourly` list of one request: the wanted fields at least one of its models provides. Open-Meteo
+ * shares the list across a request's models and bills every variable once per model, so a multi-model
+ * request pays for each model's missing fields too.
+ */
+function requestFields(models: readonly ForecastModel[], wanted: readonly ForecastField[]): ForecastField[] {
+  return wanted.filter((f) => models.some((m) => provides(m, f)));
+}
+
+/** Weight of one fetchForecastMany request: each requested field counts as a series per model. */
 export function forecastCallWeight(
   models: readonly ForecastModel[],
   horizon: Horizon,
   locations: number,
-  fields: readonly ForecastField[] = FORECAST_FIELDS,
+  fields: readonly ForecastField[] = DEFAULT_FIELDS,
 ): number {
-  return callWeight({ series: models.length * fields.length, days: horizonDays(horizon), locations });
+  const series = requestFields(models, fields).length * models.length;
+  return callWeight({ series, days: horizonDays(horizon), locations });
 }
 
 /** One hour of one model; matches forecast_hourly's raw columns. Null where the model has no value or it wasn't requested. */
@@ -298,17 +340,19 @@ export async function fetchForecast(
 /**
  * Forecasts for many points, up to 100 per request (one request instead of one per point). Results
  * are in the same order as `points`. `meter` gets each request attempt's call weight. `fields` narrows
- * the variables requested (and paid for); the rest come back null.
+ * the variables requested (and paid for). Each model returns only the fields it provides; the rest
+ * come back null, like the fields left out.
  */
 export async function fetchForecastMany(
   points: readonly ForecastPoint[],
   models: readonly ForecastModel[] = ALL_FORECAST_MODELS,
   horizon: Horizon = {},
   meter?: CallMeter,
-  fields: readonly ForecastField[] = FORECAST_FIELDS,
+  fields: readonly ForecastField[] = DEFAULT_FIELDS,
 ): Promise<ForecastResult[]> {
   if (models.length === 0) throw new Error('fetchForecast: no models requested');
-  if (fields.length === 0) throw new Error('fetchForecast: no fields requested');
+  const requested = requestFields(models, fields);
+  if (requested.length === 0) throw new Error('fetchForecast: no fields requested');
   if (points.length === 0) return [];
   const ids = models.map((m) => FORECAST_MODELS[m]);
   // A single-model response has no suffix.
@@ -317,7 +361,7 @@ export async function fetchForecastMany(
   const keys: string[] = [];
   const units: Record<string, string> = {};
   for (const id of ids) {
-    for (const f of fields) {
+    for (const f of requested) {
       const { name, unit } = FORECAST_VARS[f];
       keys.push(key(name, id));
       units[key(name, id)] = unit;
@@ -328,7 +372,7 @@ export async function fetchForecastMany(
   const parsed = [];
   for (const batch of chunk(points, MAX_LOCATIONS_PER_REQUEST)) {
     const params = baseParams(batch, horizon);
-    params.set('hourly', fields.map((f) => FORECAST_VARS[f].name).join(','));
+    params.set('hourly', requested.map((f) => FORECAST_VARS[f].name).join(','));
     params.set('models', ids.join(','));
     const weight = forecastCallWeight(models, horizon, batch.length, fields);
     parsed.push(...(await getLocations(`${FORECAST_URL}?${params}`, batch.length, schema, () => meter?.(weight))));
@@ -347,12 +391,13 @@ function toForecastResult(
   const byModel = {} as Record<ForecastModel, HourlyForecast[]>;
   models.forEach((model, mi) => {
     const id = ids[mi];
+    const own = fieldsFor(model, fields);
     const rows: HourlyForecast[] = [];
     hourly.time.forEach((t, i) => {
       const row = { validTime: new Date(t * 1000) } as HourlyForecast;
       let any = false;
-      for (const f of FORECAST_FIELDS) {
-        const v = fields.includes(f) ? hourly[key(FORECAST_VARS[f].name, id)][i] : null;
+      for (const f of ALL_FIELDS) {
+        const v = own.includes(f) ? hourly[key(FORECAST_VARS[f].name, id)][i] : null;
         row[f] = v;
         if (v !== null) any = true;
       }

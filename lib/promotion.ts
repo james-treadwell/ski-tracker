@@ -47,9 +47,10 @@ const forecastRunsCalls = (runs: readonly [ForecastModel, Horizon][]) =>
   runs.reduce((sum, [model, horizon]) => sum + forecastCallWeight([model], horizon, POINTS_PER_RESORT), 0);
 
 /**
- * Open-Meteo calls a day one tracked resort costs the scheduled jobs: short-range 24 × 6 (HRRR and
- * NBM, 48 h, 3 points) + global 4 × 15 (five models, 3 points) + ensemble 4 × 10.3 (51 + 31 + 21
- * members at 1 point) = 245.2. ingest_runs measured 4,904 a day for 20 tracked resorts.
+ * Open-Meteo calls a day one tracked resort costs the scheduled jobs: short-range 24 × 7.5 (HRRR 1.5
+ * and NBM 1.0, 48 h, 3 points) + global 4 × 19.2 (GFS 1.5, ECMWF 1.0, ICON 1.5, GEM 1.4, NBM 1.0, 3
+ * points) + ensemble 4 × 10.3 (51 + 31 + 21 members at 1 point) = 298. Each model's weight is the
+ * fields it provides over 10 (forecastCallWeight).
  */
 export const SCHEDULED_CALLS_PER_RESORT = roundUpCalls(
   SCHEDULED_RUNS_PER_DAY['short-range'] * forecastRunsCalls(SHORT_RANGE_RUNS) +

@@ -5,12 +5,12 @@
  */
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '../db/client';
-import { blendArchive, blendedForecast, forecastPoints, isTracked, modelSkill, resorts } from '../db/schema';
-import { type BlendedRow, type EnsembleWindow, HORIZON_H, type ModelSeries, archiveRows, blendPoint } from '../blend/forecast';
+import { blendArchive, blendedForecast, forecastHourly, forecastPoints, isTracked, modelSkill, resorts } from '../db/schema';
+import { BLEND_FIELDS, type BlendedRow, type EnsembleWindow, HORIZON_H, type ModelSeries, archiveRows, blendPoint } from '../blend/forecast';
 import { type SkillRow, skillWeightsFor } from '../blend/weights';
 import type { ForecastModel } from '../sources/openMeteo';
 
-/** blended_forecast has 12 columns; 2,000 rows = 24k bind parameters per insert. */
+/** blended_forecast has 19 columns; 2,000 rows = 38k bind parameters per insert (Postgres allows 65,535). */
 const UPSERT_CHUNK = 2000;
 /** Raw hourly rows are pruned after 48 h, so no usable run is older. */
 const RUN_LOOKBACK_H = 48;
@@ -44,8 +44,6 @@ export const RUN_SOURCES = {
   on_demand: { forecast: 'on-demand', ensemble: 'on-demand-ensemble' },
 } as const;
 
-/** The forecast_hourly columns loadSeries reads: all an on-demand refresh needs to fetch. */
-export const BLEND_FIELDS = ['qpfMm', 'tempC', 't700C', 'freezingLevelM'] as const;
 /** The ensembles the blend pools, and how far ahead they're fetched (the blend's longest period, 10d). */
 export const BLEND_ENSEMBLES = ['ecmwf_ens', 'gefs', 'geps'] as const;
 export const ENSEMBLE_DAYS = 10;
@@ -55,6 +53,9 @@ const runsOf = (scope: BlendScope, kind: 'forecast' | 'ensemble') =>
   scope.tier === 'tracked'
     ? sql`source = ${RUN_SOURCES.tracked[kind]}`
     : sql`source = ${RUN_SOURCES.on_demand[kind]} AND resort_id = ${scope.resortId}`;
+
+/** forecast_hourly's column for each of BLEND_FIELDS. */
+const blendColumns = BLEND_FIELDS.map((field) => ({ field, column: sql.identifier(forecastHourly[field].name) }));
 
 /**
  * Hourly series per point and model, newest run first for each hour. Candidate runs per model are
@@ -85,7 +86,7 @@ export async function loadSeries(startS: number, scope: BlendScope): Promise<Map
     hours AS (
       SELECT DISTINCT ON (f.point_id, r.model, f.valid_time)
         f.point_id, r.model, f.valid_time, r.issued,
-        f.qpf_mm, f.temp_c, f.t700_c, f.freezing_level_m
+        ${sql.join(blendColumns.map(({ column }) => sql`f.${column}`), sql`, `)}
       FROM forecast_hourly f
       JOIN runs r ON r.id = f.run_id
       WHERE f.run_id IN (SELECT id FROM latest UNION SELECT id FROM latest_long)
@@ -96,10 +97,7 @@ export async function loadSeries(startS: number, scope: BlendScope): Promise<Map
     SELECT point_id, model,
       array_agg(extract(epoch FROM valid_time)::float8 ORDER BY valid_time) AS t,
       array_agg((extract(epoch FROM valid_time - issued) / 3600)::float8 ORDER BY valid_time) AS lead_h,
-      array_agg(qpf_mm::float8 ORDER BY valid_time) AS qpf,
-      array_agg(temp_c::float8 ORDER BY valid_time) AS temp,
-      array_agg(t700_c::float8 ORDER BY valid_time) AS t700,
-      array_agg(freezing_level_m::float8 ORDER BY valid_time) AS fzl
+      ${sql.join(blendColumns.map(({ field, column }) => sql`array_agg(${column}::float8 ORDER BY valid_time) AS ${sql.identifier(field)}`), sql`, `)}
     FROM hours
     GROUP BY point_id, model
   `);
@@ -108,15 +106,12 @@ export async function loadSeries(startS: number, scope: BlendScope): Promise<Map
   for (const r of rows as Record<string, unknown[] | unknown>[]) {
     const arr = (k: string) => (r[k] as unknown[]).map(num);
     const pointId = Number(r.point_id);
-    const series: ModelSeries = {
+    const series = {
       model: r.model as ForecastModel,
       t: arr('t') as number[],
       leadH: arr('lead_h') as number[],
-      qpfMm: arr('qpf'),
-      tempC: arr('temp'),
-      t700C: arr('t700'),
-      freezingLevelM: arr('fzl'),
-    };
+      ...Object.fromEntries(BLEND_FIELDS.map((f) => [f, arr(f)])),
+    } as ModelSeries;
     byPoint.set(pointId, [...(byPoint.get(pointId) ?? []), series]);
   }
   return byPoint;
@@ -175,7 +170,7 @@ export async function loadSkill(resortIds?: readonly number[]): Promise<Map<numb
 
 function scopePoints(scope: BlendScope) {
   const q = db
-    .select({ id: forecastPoints.id, resortId: forecastPoints.resortId, elevM: forecastPoints.elevM })
+    .select({ id: forecastPoints.id, resortId: forecastPoints.resortId, elevM: forecastPoints.elevM, band: forecastPoints.band })
     .from(forecastPoints)
     .innerJoin(resorts, eq(resorts.id, forecastPoints.resortId));
   if (scope.tier === 'on_demand') return q.where(eq(forecastPoints.resortId, scope.resortId));
@@ -197,6 +192,7 @@ export async function computeBlend(
   const rows = points.flatMap((p) =>
     blendPoint({
       elevM: p.elevM,
+      summit: p.band === 'summit',
       startS,
       series: series.get(p.id) ?? [],
       ensemble: ensemble.get(p.resortId) ?? [],
@@ -219,7 +215,6 @@ export async function runBlend(scope: BlendScope = TRACKED): Promise<{ rows: num
   if (rows.length === 0) throw new Error('blend produced no rows; is there recent forecast_hourly data?');
 
   const computedAt = new Date();
-  // Drizzle writes only the table's columns, so tempC (blend_archive only) is dropped here.
   const values = rows.map((r) => ({ ...r, computedAt }));
   const upserts = [];
   for (const chunk of chunks(values)) {
@@ -238,6 +233,13 @@ export async function runBlend(scope: BlendScope = TRACKED): Promise<{ rows: num
             snowLevelM: sql`excluded.snow_level_m`,
             confidence: sql`excluded.confidence`,
             confidenceLevel: sql`excluded.confidence_level`,
+            tempC: sql`excluded.temp_c`,
+            windKph: sql`excluded.wind_kph`,
+            gustKph: sql`excluded.gust_kph`,
+            windDirDeg: sql`excluded.wind_dir_deg`,
+            rhPct: sql`excluded.rh_pct`,
+            cloudPct: sql`excluded.cloud_pct`,
+            weatherCode: sql`excluded.weather_code`,
             computedAt: sql`excluded.computed_at`,
           },
         }),

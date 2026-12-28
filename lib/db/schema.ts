@@ -216,7 +216,16 @@ export const forecastHourly = pgTable(
     t700C: real('t700_c'),
     freezingLevelM: real('freezing_level_m'),
     snowLevelM: real('snow_level_m'),
-    windKph: real('wind_kph'),
+    rhPct: real('rh_pct'),
+    cloudPct: real('cloud_pct'),
+    weatherCode: smallint('weather_code'), // WMO code
+    windKph: real('wind_kph'), // 10 m, like gust and direction
+    gustKph: real('gust_kph'),
+    windDirDeg: real('wind_dir_deg'),
+    wind850Kph: real('wind_850_kph'),
+    wind850DirDeg: real('wind_850_dir_deg'),
+    wind700Kph: real('wind_700_kph'),
+    wind700DirDeg: real('wind_700_dir_deg'),
   },
   (t) => [
     primaryKey({ columns: [t.runId, t.pointId, t.validTime] }),
@@ -286,6 +295,14 @@ export const blendedForecast = pgTable(
     confidence: real('confidence'), // 0–1, legacy: range only
     /** From the relative range and model agreement; periods only. */
     confidenceLevel: confidenceLevel('confidence_level'),
+    /** Blended weather, hourly rows only (null on periods). */
+    tempC: real('temp_c'),
+    windKph: real('wind_kph'),
+    gustKph: real('gust_kph'),
+    windDirDeg: real('wind_dir_deg'),
+    rhPct: real('rh_pct'),
+    cloudPct: real('cloud_pct'),
+    weatherCode: smallint('weather_code'),
     computedAt: tstz('computed_at').notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.pointId, t.period, t.validStart] })],

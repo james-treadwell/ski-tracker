@@ -113,6 +113,25 @@ function fakeStore(slugs: string[], used: number) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe('refreshResort', () => {
+  it('stores the weather the blend reads for each model that provides it, from one forecast request', async () => {
+    const openMeteo = fakeOpenMeteo();
+    const { store, state } = fakeStore(['alta'], 0);
+
+    expect(await refreshResort('alta', store, NOW)).toMatchObject({ status: 'refreshed' });
+
+    const [forecast] = openMeteo.sent.filter((u) => u.hostname === 'api.open-meteo.com');
+    expect(forecast.searchParams.get('hourly')!.split(',')).toEqual(
+      expect.arrayContaining(['wind_speed_10m', 'wind_gusts_10m', 'relative_humidity_2m', 'cloud_cover', 'weather_code', 'wind_speed_700hPa']),
+    );
+    const record = state.records[0];
+    if (!('fetched' in record)) throw new Error(record.error);
+    const summit = record.fetched.forecasts[2].byModel;
+    expect(summit.hrrr[0]).toMatchObject({ windKph: 1, gustKph: 1, windDirDeg: 1, rhPct: 1, cloudPct: 1, weatherCode: 1, wind700Kph: 1 });
+    expect(summit.ecmwf[0]).toMatchObject({ windKph: 1, wind700Kph: null, wind850DirDeg: null });
+  });
+});
+
 describe('refreshResort at the on-demand cap', () => {
   it('defers without sending anything when the share is nearly used', async () => {
     const openMeteo = fakeOpenMeteo();
@@ -142,28 +161,28 @@ describe('refreshResort at the on-demand cap', () => {
       if (result!.status === 'deferred') sentAtFirstDenial ??= openMeteo.requests.length;
     }
 
-    // 17.5 calls a refresh: 85 fit in 1,500 (1,487.5), the 86th would pass it.
-    expect(statuses.filter((s) => s === 'refreshed')).toHaveLength(85);
-    expect(statuses.indexOf('deferred')).toBe(85);
-    expect(statuses.slice(85).every((s) => s === 'deferred')).toBe(true);
+    // 35.5 calls a refresh: 42 fit in 1,500 (1,491), the 43rd would pass it.
+    expect(statuses.filter((s) => s === 'refreshed')).toHaveLength(42);
+    expect(statuses.indexOf('deferred')).toBe(42);
+    expect(statuses.slice(42).every((s) => s === 'deferred')).toBe(true);
     expect(openMeteo.requests).toHaveLength(sentAtFirstDenial!);
-    expect(openMeteo.billedTotal()).toBeCloseTo(1_487.5, 6);
-    expect(state.used).toBe(1_487.5);
+    expect(openMeteo.billedTotal()).toBeCloseTo(1_491, 6);
+    expect(state.used).toBe(1_491);
   });
 
   it('defers when a retry cannot be reserved, and never sends that retry', async () => {
     instantSleep();
     const openMeteo = fakeOpenMeteo({ busyForecast: true });
-    // The refresh's 17.5 fits (1,497.5); its forecast retry's 7.2 would not.
-    const { store, state } = fakeStore(['alta'], 1_480);
+    // The refresh's 35.5 fits (1,495.5); its forecast retry's 25.2 would not.
+    const { store, state } = fakeStore(['alta'], 1_460);
 
     const result = await refreshResort('alta', store, NOW);
 
     expect(result).toEqual({ status: 'deferred', asOf: STORED_AS_OF });
     const forecasts = openMeteo.sent.filter((u) => u.hostname === 'api.open-meteo.com');
     expect(forecasts).toHaveLength(1); // the 429; its retry was refused before sending
-    expect(openMeteo.billedTotal()).toBeCloseTo(17.5, 6);
-    expect(state.used).toBe(1_497.5);
+    expect(openMeteo.billedTotal()).toBeCloseTo(35.5, 6);
+    expect(state.used).toBe(1_495.5);
     expect(state.records).toEqual([expect.objectContaining({ resortId: 1, error: expect.any(String) })]);
     expect(state.records[0].calls).toBeCloseTo(openMeteo.billedTotal(), 6);
     expect(await store.claim(1, NOW)).toBe(true);
