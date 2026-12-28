@@ -45,7 +45,22 @@ export const RUN_SOURCES = {
 } as const;
 
 /** The forecast_hourly columns loadSeries reads: all an on-demand refresh needs to fetch. */
-export const BLEND_FIELDS = ['qpfMm', 'tempC', 't700C', 'freezingLevelM'] as const;
+export const BLEND_FIELDS = [
+  'qpfMm',
+  'tempC',
+  't700C',
+  'freezingLevelM',
+  'rhPct',
+  'cloudPct',
+  'weatherCode',
+  'windKph',
+  'gustKph',
+  'windDirDeg',
+  'wind850Kph',
+  'wind850DirDeg',
+  'wind700Kph',
+  'wind700DirDeg',
+] as const;
 /** The ensembles the blend pools, and how far ahead they're fetched (the blend's longest period, 10d). */
 export const BLEND_ENSEMBLES = ['ecmwf_ens', 'gefs', 'geps'] as const;
 export const ENSEMBLE_DAYS = 10;

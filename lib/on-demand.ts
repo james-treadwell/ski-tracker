@@ -47,8 +47,9 @@ const BANDS = ['base', 'mid', 'summit'] as const;
 const INSERT_CHUNK = 2000;
 
 /**
- * Calls one refresh sends when nothing is retried: the deterministic request is 4 fields × 6 models
- * = 24 series at 3 points (7.2), the ensembles 51 + 31 + 21 members at 1 point (10.3). 17.5 in all.
+ * Calls one refresh sends when nothing is retried: the deterministic request is 14 fields × 6 models
+ * = 84 series at 3 points (25.2; the models share one field list, so each pays for all 14), the
+ * ensembles 51 + 31 + 21 members at 1 point (10.3). 35.5 in all.
  */
 export const REFRESH_CALLS =
   forecastCallWeight(ALL_FORECAST_MODELS, FORECAST_HORIZON, BANDS.length, BLEND_FIELDS) +
