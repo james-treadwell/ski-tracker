@@ -4,8 +4,8 @@
  *
  * Every query is cached ('use cache') and tagged. Jobs expire the tags when the data changes:
  *   - "forecast": short-range, after each blend (hourly)
- *   - "forecast:<slug>": one resort's forecast, after an on-demand refresh of it (lib/on-demand.ts)
- *   - "conditions": observations and past snow, after SNOTEL (daily and hourly) and each blend (hourly)
+ *   - "forecast:<slug>": one resort's forecast and conditions, after an on-demand refresh of it (lib/on-demand.ts)
+ *   - "conditions": observations, past snow and now, after SNOTEL (daily and hourly) and each blend (hourly)
  *   - "nws": nws, after the forecast discussions (every 3 h)
  * cacheLife is only a backstop in case a revalidation is missed.
  */
@@ -29,7 +29,8 @@ import {
 } from './db/schema';
 import { currentHourS, loadEnsemble, loadSeries } from './jobs/blend';
 import { estimateNewSnow } from './observed/estimate';
-import { loadEstimateInputs } from './observed/load';
+import { loadEstimateInputs, loadNowInputs } from './observed/load';
+import { buildNow } from './observed/now';
 import { toPastSnow } from './observed/past-snow';
 
 export const FORECAST_TAG = 'forecast';
@@ -304,22 +305,24 @@ export async function getResortModels(slug: string) {
 // ---------------------------------------------------------------------------
 
 /**
- * Observed conditions: new snow over the past 24 h, 72 h and 7 days (lib/observed), the resort's SNOTEL
- * stations with their last 14 days, the latest resort reports, and the latest avalanche danger rating for
- * the zone covering the resort (null if none, check its date before calling it today's). Null for an
- * unknown slug.
+ * Observed conditions: base and summit now, new snow over the past 24 h, 72 h and 7 days (lib/observed),
+ * the resort's SNOTEL stations with their last 14 days, the latest resort reports, and the latest avalanche
+ * danger rating for the zone covering the resort (null if none, check its date before calling it today's).
+ * `now` is null for a resort without base and summit points. Null for an unknown slug.
  */
 export async function getResortConditions(slug: string) {
   'use cache';
-  cacheTag(CONDITIONS_TAG);
+  cacheTag(CONDITIONS_TAG, forecastTag(slug));
   cacheLife('hours');
 
   const resort = await resortBySlug(slug);
   if (!resort) return null;
-  const since = new Date(Date.now() - CONDITIONS_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const now = new Date();
+  const since = new Date(now.getTime() - CONDITIONS_DAYS * 86_400_000).toISOString().slice(0, 10);
 
-  const [estimateInputs, stations, obs, reports, avalanche] = await Promise.all([
-    loadEstimateInputs([resort.id]),
+  const [estimateInputs, nowInputs, stations, obs, reports, avalanche] = await Promise.all([
+    loadEstimateInputs([resort.id], now),
+    loadNowInputs([resort.id], now),
     db
       .select({
         triplet: snotelStations.triplet,
@@ -367,8 +370,10 @@ export async function getResortConditions(slug: string) {
       : Promise.resolve([]),
   ]);
 
+  const nowInput = nowInputs.get(resort.id);
   return {
     resort: resort.info,
+    now: nowInput ? buildNow(nowInput) : null,
     pastSnow: toPastSnow(estimateNewSnow(estimateInputs.get(resort.id)!)),
     stations: stations.map((s) => ({ ...s, days: obs.filter((o) => o.triplet === s.triplet).map((o) => o.day) })),
     reports,

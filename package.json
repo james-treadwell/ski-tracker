@@ -15,7 +15,8 @@
     "archive:check": "tsx --env-file=.env.local scripts/check-blend-archive.ts",
     "observed:snow": "tsx --env-file=.env.local scripts/observed-snow.ts",
     "snow:snapshot": "tsx --env-file=.env.local scripts/snow-snapshot.ts",
-    "weather:rows": "tsx --env-file=.env.local scripts/weather-rows.ts"
+    "weather:rows": "tsx --env-file=.env.local scripts/weather-rows.ts",
+    "now:bands": "tsx --env-file=.env.local scripts/now-bands.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
