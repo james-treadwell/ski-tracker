@@ -12,7 +12,9 @@ import {
   formatSnowRange,
   formatSnowSpan,
   formatSnowTenths,
+  formatTemp,
   formatTempRange,
+  formatWind,
   parseAfd,
 } from './format';
 
@@ -71,6 +73,14 @@ describe('unit formatters', () => {
     expect(formatPrecip(5.08, 'metric')).toBe('5 mm');
     expect(formatDistance(2.6, 'us')).toBe('1.6 mi');
     expect(formatDistance(2.6, 'metric')).toBe('2.6 km');
+  });
+
+  it('formats a temperature and a wind speed in whole units', () => {
+    expect(formatTemp(-28.6, 'us')).toBe('-19°F');
+    expect(formatTemp(-28.6, 'metric')).toBe('-29°C');
+    expect(formatTemp(-0.2, 'metric')).toBe('0°C');
+    expect(formatWind(24.14, 'us')).toBe('15 mph');
+    expect(formatWind(24.14, 'metric')).toBe('24 km/h');
   });
 });
 

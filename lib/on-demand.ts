@@ -245,7 +245,7 @@ export const dbRefreshStore: RefreshStore = {
         asOf: sql<Date | null>`(
           SELECT max(b.computed_at) FROM ${blendedForecast} b
           JOIN ${forecastPoints} p ON p.id = b.point_id
-          WHERE p.resort_id = ${resorts.id}
+          WHERE p.resort_id = ${resorts}.id
         )`.mapWith(blendedForecast.computedAt),
       })
       .from(resorts)

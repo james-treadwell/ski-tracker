@@ -1,5 +1,5 @@
 /**
- * Display units. Data is stored and served metric (cm, mm, m, °C, km); pages convert only when
+ * Display units. Data is stored and served metric (cm, mm, m, °C, km, km/h); pages convert only when
  * rendering, in the reader's choice of units. US units are the default.
  */
 
@@ -22,6 +22,7 @@ export const cmToIn = (cm: number) => cm / CM_PER_IN;
 export const mmToIn = (mm: number) => mm / MM_PER_IN;
 export const mToFt = (m: number) => m * FT_PER_M;
 export const cToF = (c: number) => (c * 9) / 5 + 32;
+export const fToC = (f: number) => ((f - 32) * 5) / 9;
 export const kmToMi = (km: number) => km / KM_PER_MI;
 
 /** Unit labels per quantity. */
@@ -31,6 +32,7 @@ export const UNIT_LABEL = {
   elevation: { us: 'ft', metric: 'm' },
   temp: { us: '°F', metric: '°C' },
   distance: { us: 'mi', metric: 'km' },
+  speed: { us: 'mph', metric: 'km/h' },
 } as const satisfies Record<string, Record<Units, string>>;
 
 /** Values in the display unit, from the stored metric value. */
@@ -40,4 +42,5 @@ export const toDisplay = {
   elevation: (m: number, units: Units) => (units === 'us' ? mToFt(m) : m),
   temp: (c: number, units: Units) => (units === 'us' ? cToF(c) : c),
   distance: (km: number, units: Units) => (units === 'us' ? kmToMi(km) : km),
+  speed: (kph: number, units: Units) => (units === 'us' ? kmToMi(kph) : kph),
 };
