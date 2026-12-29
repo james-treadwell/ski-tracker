@@ -85,6 +85,16 @@ export function formatTempRange(lowC: number, highC: number, units: Units): stri
   return `${lo}° / ${hi}${UNIT_LABEL.temp[units]}`;
 }
 
+/** A whole temperature, e.g. "-19°F" or "-28°C". */
+export function formatTemp(c: number, units: Units): string {
+  return `${Math.round(toDisplay.temp(c, units))}${UNIT_LABEL.temp[units]}`;
+}
+
+/** A whole wind speed, e.g. "15 mph" or "24 km/h". */
+export function formatWind(kph: number, units: Units): string {
+  return `${Math.round(toDisplay.speed(kph, units))} ${UNIT_LABEL.speed[units]}`;
+}
+
 /** Distance to a tenth, e.g. "1.6 mi". */
 export function formatDistance(km: number, units: Units): string {
   return `${toDisplay.distance(km, units).toFixed(1)} ${UNIT_LABEL.distance[units]}`;
