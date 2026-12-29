@@ -22,6 +22,7 @@ export const cmToIn = (cm: number) => cm / CM_PER_IN;
 export const mmToIn = (mm: number) => mm / MM_PER_IN;
 export const mToFt = (m: number) => m * FT_PER_M;
 export const cToF = (c: number) => (c * 9) / 5 + 32;
+export const fToC = (f: number) => ((f - 32) * 5) / 9;
 export const kmToMi = (km: number) => km / KM_PER_MI;
 
 /** Unit labels per quantity. */
